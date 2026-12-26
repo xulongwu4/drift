@@ -1,0 +1,71 @@
+# zig-wm
+
+A floating, keyboard driven window manager for Wayland, written in Zig. It runs on
+[River](https://codeberg.org/river/river) 0.5, which does the rendering, input and Xwayland.
+One file, `~/.config/zig-wm/config.zon`, describes the session: keys, rules, monitors, input devices,
+environment and autostart.
+
+## Install
+
+1. Install the build dependencies of River. On Solus:
+
+       sudo eopkg install -c system.devel
+       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel
+
+2. In a checkout of River 0.5.2, build River:
+
+       zig build -Dxwayland -Doptimize=ReleaseSafe --prefix ~/.local
+
+3. In this repository, build zig-wm (Zig 0.17):
+
+       zig build -Doptimize=ReleaseSafe --prefix ~/.local
+
+4. Start your configuration from the default one:
+
+       mkdir -p ~/.config/zig-wm
+       cp src/default_config.zon ~/.config/zig-wm/config.zon
+
+5. Add the session to the login screen:
+
+       sed "s#@HOME@#$HOME#" zig-wm.desktop | sudo tee /usr/share/wayland-sessions/zig-wm.desktop
+
+`river` must be in the same directory as `zig-wm` or in `PATH`.
+
+## Use
+
+| Command | Effect |
+| --- | --- |
+| `zig-wm session` | Start River with zig-wm |
+| `zig-wm check` | Check the configuration |
+| `zig-wm msg <action>` | Run an action, for example `zig-wm msg '.{ .workspace = 2 }'` |
+| `zig-wm watch <workspaces\|title\|mode>` | Print JSON lines for waybar |
+
+`--config <path>` selects another file. `--no-autostart` skips the autostart commands.
+
+The configuration is read again when it is saved. If it has a mistake, the old one stays active.
+If the file is missing or wrong at startup, the built-in `src/default_config.zon` is used.
+After a reload, `.env` applies to programs started from then on; River itself and `.autostart` need a
+new login.
+
+`src/config.zig` lists all options and actions with their defaults.
+
+## Default keys
+
+| Key | Action |
+| --- | --- |
+| Alt+Tab, Super+Tab, Alt+grave | Switch between all windows, those of the workspace, those of the application |
+| Super+n, Super+Shift+n | Minimize, restore |
+| Super+Return, Super+r | Terminal, launcher |
+| Super+w, then f | Maximize |
+| Super+w, then Shift+f | Fullscreen |
+| Super+arrows | Snap to halves and quarters |
+| Super+h/j/k/l | Focus in a direction |
+| Super+1..0, Super+Shift+1..0 | Show a workspace, move the window to it |
+| Super+q | Close |
+| Super+d | Show the desktop |
+| Super+Escape, Super+Shift+e | Reload the configuration, log out |
+| Super+left/right mouse button | Move, resize |
+
+## Test
+
+`zig build test` runs the unit tests.

@@ -1,0 +1,107 @@
+// The configuration which is built into zig-wm. It is used if there is no
+// ~/.config/zig-wm/config.zon, or if that file has a mistake when the session starts.
+// src/config.zig describes all options.
+.{
+    .gaps = 5,
+
+    .autostart = .{
+        // Tells D-Bus services, like the portals and the notification daemon, about the session.
+        "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP",
+    },
+
+    .binds = .{
+        // Switch windows. Hold the modifier, release it to pick the window.
+        .{ .key = "alt+Tab", .do = .{ .switcher = .{} } },
+        .{ .key = "alt+shift+Tab", .do = .{ .switcher = .{ .step = .prev } } },
+        .{ .key = "super+Tab", .do = .{ .switcher = .{ .scope = .workspace } } },
+        .{ .key = "super+shift+Tab", .do = .{ .switcher = .{ .scope = .workspace, .step = .prev } } },
+        .{ .key = "alt+grave", .do = .{ .switcher = .{ .scope = .app } } },
+
+        // Windows
+        .{ .key = "super+q", .do = .close },
+        .{ .key = "alt+F4", .do = .close },
+        .{ .key = "super+n", .do = .minimize },
+        .{ .key = "super+shift+n", .do = .restore },
+        .{ .key = "super+d", .do = .show_desktop },
+        // Up maximizes, down restores and then minimizes, left and right snap to halves.
+        .{ .key = "super+Left", .do = .{ .tile = .left } },
+        .{ .key = "super+Down", .do = .{ .tile = .down } },
+        .{ .key = "super+Up", .do = .{ .tile = .up } },
+        .{ .key = "super+Right", .do = .{ .tile = .right } },
+        .{ .key = "super+h", .do = .{ .focus = .left } },
+        .{ .key = "super+j", .do = .{ .focus = .down } },
+        .{ .key = "super+k", .do = .{ .focus = .up } },
+        .{ .key = "super+l", .do = .{ .focus = .right } },
+        .{ .key = "super+shift+h", .do = .{ .move_to_output = .left } },
+        .{ .key = "super+shift+j", .do = .{ .move_to_output = .down } },
+        .{ .key = "super+shift+k", .do = .{ .move_to_output = .up } },
+        .{ .key = "super+shift+l", .do = .{ .move_to_output = .right } },
+
+        // Workspaces
+        .{ .key = "super+1", .do = .{ .workspace = 1 } },
+        .{ .key = "super+2", .do = .{ .workspace = 2 } },
+        .{ .key = "super+3", .do = .{ .workspace = 3 } },
+        .{ .key = "super+4", .do = .{ .workspace = 4 } },
+        .{ .key = "super+5", .do = .{ .workspace = 5 } },
+        .{ .key = "super+6", .do = .{ .workspace = 6 } },
+        .{ .key = "super+7", .do = .{ .workspace = 7 } },
+        .{ .key = "super+8", .do = .{ .workspace = 8 } },
+        .{ .key = "super+9", .do = .{ .workspace = 9 } },
+        .{ .key = "super+0", .do = .{ .workspace = 10 } },
+        .{ .key = "super+shift+1", .do = .{ .move_to_workspace = 1 } },
+        .{ .key = "super+shift+2", .do = .{ .move_to_workspace = 2 } },
+        .{ .key = "super+shift+3", .do = .{ .move_to_workspace = 3 } },
+        .{ .key = "super+shift+4", .do = .{ .move_to_workspace = 4 } },
+        .{ .key = "super+shift+5", .do = .{ .move_to_workspace = 5 } },
+        .{ .key = "super+shift+6", .do = .{ .move_to_workspace = 6 } },
+        .{ .key = "super+shift+7", .do = .{ .move_to_workspace = 7 } },
+        .{ .key = "super+shift+8", .do = .{ .move_to_workspace = 8 } },
+        .{ .key = "super+shift+9", .do = .{ .move_to_workspace = 9 } },
+        .{ .key = "super+shift+0", .do = .{ .move_to_workspace = 10 } },
+
+        // Modes
+        .{ .key = "super+w", .do = .{ .mode = "window" } },
+        .{ .key = "super+m", .do = .{ .mode = "monitor" } },
+
+        // Programs. The first one which is installed is started.
+        .{ .key = "super+Return", .do = .{ .spawn = "for p in $TERMINAL foot ghostty kitty alacritty xterm; do command -v $p && exec $p; done" } },
+        .{ .key = "super+r", .do = .{ .spawn = "for p in fuzzel walker wofi; do command -v $p && exec $p; done" } },
+
+        // Session
+        .{ .key = "super+Escape", .do = .reload },
+        .{ .key = "super+shift+e", .do = .quit },
+
+        // Media keys
+        .{ .key = "XF86AudioRaiseVolume", .do = .{ .spawn = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+" }, .locked = true, .repeat = true },
+        .{ .key = "XF86AudioLowerVolume", .do = .{ .spawn = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-" }, .locked = true, .repeat = true },
+        .{ .key = "XF86AudioMute", .do = .{ .spawn = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" }, .locked = true },
+        .{ .key = "XF86MonBrightnessUp", .do = .{ .spawn = "brightnessctl s 10%+" }, .locked = true, .repeat = true },
+        .{ .key = "XF86MonBrightnessDown", .do = .{ .spawn = "brightnessctl s 10%-" }, .locked = true, .repeat = true },
+    },
+
+    .modes = .{
+        .{ .name = "window", .binds = .{
+            .{ .key = "q", .do = .{ .mode = "default" } },
+            .{ .key = "Escape", .do = .{ .mode = "default" } },
+            .{ .key = "f", .do = .toggle_maximize },
+            .{ .key = "shift+f", .do = .toggle_fullscreen },
+            .{ .key = "c", .do = .center },
+            .{ .key = "h", .do = .{ .move = .{ -40, 0 } }, .repeat = true },
+            .{ .key = "j", .do = .{ .move = .{ 0, 40 } }, .repeat = true },
+            .{ .key = "k", .do = .{ .move = .{ 0, -40 } }, .repeat = true },
+            .{ .key = "l", .do = .{ .move = .{ 40, 0 } }, .repeat = true },
+            .{ .key = "shift+h", .do = .{ .resize = .{ -40, 0 } }, .repeat = true },
+            .{ .key = "shift+j", .do = .{ .resize = .{ 0, 40 } }, .repeat = true },
+            .{ .key = "shift+k", .do = .{ .resize = .{ 0, -40 } }, .repeat = true },
+            .{ .key = "shift+l", .do = .{ .resize = .{ 40, 0 } }, .repeat = true },
+        } },
+        .{ .name = "monitor", .binds = .{
+            .{ .key = "q", .do = .{ .mode = "default" } },
+            .{ .key = "Escape", .do = .{ .mode = "default" } },
+            .{ .key = "h", .do = .{ .workspace_to_output = .left } },
+            .{ .key = "j", .do = .{ .workspace_to_output = .down } },
+            .{ .key = "k", .do = .{ .workspace_to_output = .up } },
+            .{ .key = "l", .do = .{ .workspace_to_output = .right } },
+        } },
+    },
+}

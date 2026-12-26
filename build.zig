@@ -1,0 +1,63 @@
+const std = @import("std");
+
+const Scanner = @import("wayland").Scanner;
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const scanner = Scanner.create(b, .{});
+    scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
+    scanner.addSystemProtocol("staging/single-pixel-buffer/single-pixel-buffer-v1.xml");
+    scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
+    scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
+    scanner.addCustomProtocol(b.path("protocol/river-window-management-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/river-xkb-bindings-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/river-layer-shell-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/river-input-management-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/river-libinput-config-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/wlr-output-management-unstable-v1.xml"));
+
+    scanner.generate("wl_compositor", 4);
+    scanner.generate("wl_shm", 1);
+    scanner.generate("wl_output", 4);
+    scanner.generate("wl_seat", 5);
+    scanner.generate("wp_viewporter", 1);
+    scanner.generate("wp_single_pixel_buffer_manager_v1", 1);
+    scanner.generate("wp_cursor_shape_manager_v1", 1);
+    scanner.generate("river_window_manager_v1", 4);
+    scanner.generate("river_xkb_bindings_v1", 3);
+    scanner.generate("river_layer_shell_v1", 1);
+    scanner.generate("river_input_manager_v1", 2);
+    scanner.generate("river_libinput_config_v1", 2);
+    scanner.generate("zwlr_output_manager_v1", 4);
+
+    const c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    c.linkSystemLibrary("pangocairo", .{});
+
+    const root = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "wayland", .module = b.createModule(.{ .root_source_file = scanner.result }) },
+            .{ .name = "xkbcommon", .module = b.dependency("xkbcommon", .{}).module("xkbcommon") },
+            .{ .name = "c", .module = c.createModule() },
+        },
+    });
+    root.addAnonymousImport("default_config", .{ .root_source_file = b.path("src/default_config.zon") });
+    root.linkSystemLibrary("wayland-client", .{});
+    root.linkSystemLibrary("xkbcommon", .{});
+    root.linkSystemLibrary("pangocairo", .{});
+
+    const exe = b.addExecutable(.{ .name = "zig-wm", .root_module = root });
+    b.installArtifact(exe);
+
+    const tests = b.addTest(.{ .root_module = root });
+    b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+}

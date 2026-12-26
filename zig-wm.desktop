@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=zig-wm
+Comment=Floating, keyboard driven session on the River compositor
+Exec=@HOME@/.local/bin/zig-wm session
+Type=Application
+DesktopNames=river;wlroots;

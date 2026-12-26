@@ -1,0 +1,400 @@
+const Window = @This();
+
+const std = @import("std");
+const river = @import("wayland").client.river;
+
+const config = @import("config.zig");
+const geometry = @import("geometry.zig");
+const Rect = geometry.Rect;
+const Placement = geometry.Placement;
+const Decoration = @import("Decoration.zig");
+const Output = @import("Output.zig");
+const Wm = @import("Wm.zig");
+const wm = &@import("main.zig").wm;
+
+const log = std.log.scoped(.window);
+
+obj: *river.WindowV1,
+node: *river.NodeV1,
+workspace: *Wm.Workspace,
+
+app_id: ?[:0]const u8 = null,
+title: ?[:0]const u8 = null,
+parent: ?*Window = null,
+hint: river.WindowV1.DecorationHint = .no_preference,
+limits: geometry.Limits = .{},
+
+/// The window has not been part of a manage sequence yet.
+new: bool = true,
+/// The floating position is known.
+positioned: bool = false,
+placement: Placement = .floating,
+fullscreen: bool = false,
+minimized: bool = false,
+/// Order in which windows were minimized.
+minimize_serial: u32 = 0,
+hidden_by_show_desktop: bool = false,
+want_close: bool = false,
+/// A size was proposed and the window has not answered yet.
+awaiting: bool = false,
+/// Edges which are being dragged. The opposite edges stay in place even if the
+/// window does not take the exact size.
+anchor: geometry.Edges = .{},
+titlebar_rule: ?bool = null,
+
+/// Content geometry while floating, in the global coordinate space.
+float: Rect = .{},
+/// Actual size and position of the content.
+w: i32 = 0,
+h: i32 = 0,
+x: i32 = 0,
+y: i32 = 0,
+
+decoration: ?*Decoration = null,
+
+sent: struct {
+    size: ?[2]i32 = null,
+    bounds: ?[2]i32 = null,
+    placement: Placement = .floating,
+    fullscreen: ?*Output = null,
+    inform_fullscreen: bool = false,
+    ssd: ?bool = null,
+    visible: bool = true,
+    position: ?[2]i32 = null,
+    borders: ?Borders = null,
+} = .{},
+
+const Borders = struct { width: i32, color: u32, title: bool };
+
+pub fn create(obj: *river.WindowV1) !*Window {
+    const window = try wm.gpa.create(Window);
+    errdefer wm.gpa.destroy(window);
+    window.* = .{
+        .obj = obj,
+        .node = try obj.getNode(),
+        .workspace = wm.activeWorkspace(),
+    };
+    obj.setListener(*Window, handleEvent, window);
+    return window;
+}
+
+pub fn destroy(window: *Window) void {
+    if (window.decoration) |d| d.destroy();
+    window.node.destroy();
+    window.obj.destroy();
+    if (window.app_id) |s| wm.gpa.free(s);
+    if (window.title) |s| wm.gpa.free(s);
+    wm.gpa.destroy(window);
+}
+
+pub fn from(obj: ?*river.WindowV1) ?*Window {
+    const data = (obj orelse return null).getUserData() orelse return null;
+    return @ptrCast(@alignCast(data));
+}
+
+pub fn visible(window: *const Window) bool {
+    return window.workspace.output != null and !window.minimized;
+}
+
+pub fn isActive(window: *const Window) bool {
+    return wm.focused == window and !wm.seat.layer_focus;
+}
+
+pub fn resizable(window: *const Window) bool {
+    const l = window.limits;
+    const fixed = l.max_w > 0 and l.max_w == l.min_w and l.max_h > 0 and l.max_h == l.min_h;
+    return !window.fullscreen and window.placement != .maximized and !fixed;
+}
+
+fn serverDecorated(window: *const Window) bool {
+    if (wm.config().titlebar.height == 0) return false;
+    if (window.hint == .only_supports_csd) return false;
+    return window.titlebar_rule orelse (window.hint != .prefers_csd);
+}
+
+pub fn frame(window: *const Window) geometry.Frame {
+    if (window.fullscreen) return .{};
+    return .{
+        .border = if (window.placement == .maximized) 0 else wm.config().border.width,
+        .title = if (window.serverDecorated()) wm.config().titlebar.height else 0,
+    };
+}
+
+/// Where the content of the window should be. The workspace must be visible.
+fn target(window: *const Window) Rect {
+    const output = window.workspace.output.?;
+    if (window.fullscreen) return output.rect;
+    if (window.placement == .floating) return window.float;
+    return window.frame().content(geometry.placementRect(output.usable, window.placement, wm.config().gaps));
+}
+
+pub fn currentRect(window: *const Window) Rect {
+    return .{ .x = window.x, .y = window.y, .w = window.w, .h = window.h };
+}
+
+pub fn setMinimized(window: *Window, minimized: bool) void {
+    window.minimized = minimized;
+    window.hidden_by_show_desktop = false;
+    if (minimized) {
+        wm.minimize_counter += 1;
+        window.minimize_serial = wm.minimize_counter;
+    }
+}
+
+/// Keep the floating window, including its frame, inside the output.
+pub fn fitFloat(window: *Window) void {
+    const output = window.workspace.output orelse return;
+    const saved = window.placement;
+    window.placement = .floating;
+    defer window.placement = saved;
+    const f = window.frame();
+    window.float = f.content(f.outer(window.float).fitInto(output.usable));
+}
+
+pub fn toggleMaximized(window: *Window) void {
+    window.fullscreen = false;
+    window.placement = if (window.placement == .maximized) .floating else .maximized;
+}
+
+/// Accept the size which the window has chosen while floating.
+pub fn settle(window: *Window, w: i32, h: i32) void {
+    if (window.anchor.left) window.float.x = window.float.right() - w;
+    if (window.anchor.top) window.float.y = window.float.bottom() - h;
+    window.anchor = .{};
+    window.float.w = w;
+    window.float.h = h;
+    window.sent.size = .{ w, h };
+}
+
+/// Apply the rules and choose where the window opens. Must be called during a
+/// manage sequence.
+pub fn setup(window: *Window) void {
+    window.new = false;
+    window.obj.setCapabilities(.{ .maximize = true, .fullscreen = true, .minimize = true });
+    if (window.parent) |parent| window.workspace = parent.workspace;
+    var take_focus = true;
+    var position: ?[2]i32 = null;
+    for (wm.config().rules) |rule| {
+        if (rule.app_id) |pattern| if (!config.glob(pattern, window.app_id orelse "")) continue;
+        if (rule.title) |pattern| if (!config.glob(pattern, window.title orelse "")) continue;
+        if (rule.workspace) |n| window.workspace = &wm.workspaces[n - 1];
+        if (rule.placement) |p| window.placement = p;
+        if (rule.fullscreen) |f| window.fullscreen = f and window.resizable();
+        if (rule.minimized) |m| window.setMinimized(m);
+        if (rule.focus) |f| take_focus = f;
+        if (rule.titlebar) |t| window.titlebar_rule = t;
+        if (rule.position) |p| position = p;
+        if (rule.size) |size| {
+            const output = window.workspace.output orelse wm.active_output orelse continue;
+            const area = output.usable;
+            window.float.w, window.float.h = switch (size) {
+                .px => |px| px,
+                .percent => |p| .{ @divTrunc(area.w * p[0], 100), @divTrunc(area.h * p[1], 100) },
+            };
+        }
+    }
+    if (position) |p| if (window.workspace.output orelse wm.active_output) |output| {
+        window.float.x = output.rect.x + p[0];
+        window.float.y = output.rect.y + p[1];
+        window.positioned = true;
+        if (window.workspace.area.w == 0) window.workspace.area = output.usable;
+    };
+    if (take_focus and window.visible()) wm.focus(window);
+    wm.raise(window);
+}
+
+/// Send window management state. Must be called during a manage sequence.
+pub fn manage(window: *Window) void {
+    if (window.want_close) {
+        window.obj.close();
+        window.want_close = false;
+    }
+
+    const ssd = window.serverDecorated();
+    if (window.sent.ssd != ssd) {
+        if (ssd) window.obj.useSsd() else window.obj.useCsd();
+        window.sent.ssd = ssd;
+    }
+
+    const output = window.workspace.output orelse {
+        // River shows no window before it has a size.
+        if (window.sent.size == null) window.propose(.{ window.float.w, window.float.h });
+        return;
+    };
+
+    const bounds: [2]i32 = .{ output.usable.w, output.usable.h };
+    if (window.sent.bounds == null or !std.meta.eql(window.sent.bounds.?, bounds)) {
+        window.obj.setDimensionBounds(bounds[0], bounds[1]);
+        window.sent.bounds = bounds;
+    }
+
+    // River shows a fullscreen window above all others, so the window leaves
+    // fullscreen for as long as another window is raised above it.
+    const fullscreen = if (window.fullscreen and !window.minimized and wm.topWindow(window.workspace) == window) output else null;
+    if (window.sent.fullscreen != fullscreen) {
+        if (fullscreen) |o| window.obj.fullscreen(o.obj) else window.obj.exitFullscreen();
+        window.sent.fullscreen = fullscreen;
+        window.sent.size = null;
+        window.sent.position = null;
+    }
+    if (window.sent.inform_fullscreen != window.fullscreen) {
+        if (window.fullscreen) window.obj.informFullscreen() else window.obj.informNotFullscreen();
+        window.sent.inform_fullscreen = window.fullscreen;
+    }
+
+    if (window.sent.placement != window.placement) {
+        if (window.placement == .maximized) {
+            window.obj.informMaximized();
+        } else if (window.sent.placement == .maximized) {
+            window.obj.informUnmaximized();
+        }
+        window.obj.setTiled(switch (window.placement) {
+            .floating => .{},
+            .maximized => .{ .top = true, .bottom = true, .left = true, .right = true },
+            .left => .{ .top = true, .bottom = true, .left = true },
+            .right => .{ .top = true, .bottom = true, .right = true },
+            .top_left => .{ .top = true, .left = true },
+            .top_right => .{ .top = true, .right = true },
+            .bottom_left => .{ .bottom = true, .left = true },
+            .bottom_right => .{ .bottom = true, .right = true },
+        });
+        window.sent.placement = window.placement;
+    }
+
+    const rect = window.target();
+    window.propose(.{ rect.w, rect.h });
+}
+
+fn propose(window: *Window, size: [2]i32) void {
+    if (window.sent.size) |sent| if (std.meta.eql(sent, size)) return;
+    window.obj.proposeDimensions(size[0], size[1]);
+    window.sent.size = size;
+    window.awaiting = true;
+}
+
+/// Send rendering state. Must be called during a render sequence.
+pub fn render(window: *Window) void {
+    const show = window.visible();
+    if (window.sent.visible != show) {
+        if (show) window.obj.show() else window.obj.hide();
+        window.sent.visible = show;
+    }
+    if (!show or window.w == 0) return;
+
+    if (!window.positioned) window.choosePosition();
+    var rect = window.target();
+    if (window.placement == .floating and !window.fullscreen) {
+        if (window.anchor.left) rect.x = rect.right() - window.w;
+        if (window.anchor.top) rect.y = rect.bottom() - window.h;
+    }
+    const position: [2]i32 = .{ rect.x, rect.y };
+    if (window.sent.position == null or !std.meta.eql(window.sent.position.?, position)) {
+        window.node.setPosition(rect.x, rect.y);
+        window.sent.position = position;
+    }
+    window.x = rect.x;
+    window.y = rect.y;
+
+    const f = window.frame();
+    const borders: Borders = .{ .width = f.border, .color = wm.borderColor(window.isActive()), .title = f.title > 0 };
+    if (window.sent.borders == null or !std.meta.eql(window.sent.borders.?, borders)) {
+        // The top border is part of the titlebar.
+        window.obj.setBorders(
+            .{ .left = true, .right = true, .bottom = true, .top = !borders.title },
+            borders.width,
+            channel(borders.color, 16),
+            channel(borders.color, 8),
+            channel(borders.color, 0),
+            std.math.maxInt(u32),
+        );
+        window.sent.borders = borders;
+    }
+
+    if (window.decoration == null) {
+        window.decoration = Decoration.create(window) catch |err| {
+            log.err("failed to create decoration: {t}", .{err});
+            return;
+        };
+    }
+    window.decoration.?.render() catch |err| log.err("failed to draw titlebar: {t}", .{err});
+}
+
+fn channel(color: u32, shift: u5) u32 {
+    return ((color >> shift) & 0xff) * 0x01010101;
+}
+
+fn choosePosition(window: *Window) void {
+    const output = window.workspace.output.?;
+    window.positioned = true;
+    const f = window.frame();
+    const outer = f.outer(.{ .w = window.w, .h = window.h });
+    if (window.parent) |parent| if (parent.visible() and parent.w > 0) {
+        window.float = f.content(outer.centeredIn(parent.currentRect()));
+        window.fitFloat();
+        return;
+    };
+    // Shift the window if it would exactly cover the title of another one.
+    var rect = outer.centeredIn(output.usable);
+    var tries: u32 = 0;
+    while (tries < 10 and wm.windowAtCorner(window, f.content(rect))) : (tries += 1) {
+        rect.x += 32;
+        rect.y += 32;
+    }
+    window.float = f.content(rect);
+    window.fitFloat();
+    // The window is too large for the output, propose the smaller size.
+    if (window.float.w != window.w or window.float.h != window.h) wm.markDirty();
+}
+
+pub fn center(window: *Window) void {
+    const output = window.workspace.output orelse return;
+    const f = window.frame();
+    window.float = f.content(f.outer(window.float).centeredIn(output.usable));
+}
+
+fn handleEvent(_: *river.WindowV1, event: river.WindowV1.Event, window: *Window) void {
+    switch (event) {
+        .closed => wm.removeWindow(window),
+        .app_id => |args| replace(&window.app_id, args.app_id),
+        .title => |args| replace(&window.title, args.title),
+        .parent => |args| window.parent = from(args.parent),
+        .decoration_hint => |args| window.hint = args.hint,
+        .dimensions_hint => |args| window.limits = .{
+            .min_w = args.min_width,
+            .min_h = args.min_height,
+            .max_w = args.max_width,
+            .max_h = args.max_height,
+        },
+        .dimensions => |args| {
+            window.w = args.width;
+            window.h = args.height;
+            window.awaiting = false;
+            if (window.placement == .floating and !window.fullscreen) {
+                if (!wm.seat.isResizing(window)) window.settle(args.width, args.height);
+            } else if (window.float.w == 0) {
+                window.float.w = @divTrunc(args.width * 2, 3);
+                window.float.h = @divTrunc(args.height * 2, 3);
+            }
+        },
+        .maximize_requested => window.placement = .maximized,
+        .unmaximize_requested => if (window.placement == .maximized) {
+            window.placement = .floating;
+        },
+        .minimize_requested => window.setMinimized(true),
+        .fullscreen_requested => window.fullscreen = true,
+        .exit_fullscreen_requested => window.fullscreen = false,
+        .pointer_move_requested => wm.seat.beginMove(window),
+        .pointer_resize_requested => |args| wm.seat.beginResize(window, .{
+            .left = args.edges.left,
+            .right = args.edges.right,
+            .top = args.edges.top,
+            .bottom = args.edges.bottom,
+        }),
+        else => {},
+    }
+}
+
+fn replace(field: *?[:0]const u8, value: ?[*:0]const u8) void {
+    if (field.*) |old| wm.gpa.free(old);
+    field.* = if (value) |v| wm.gpa.dupeSentinel(u8, std.mem.span(v), 0) catch null else null;
+}
