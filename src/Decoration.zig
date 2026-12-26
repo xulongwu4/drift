@@ -1,5 +1,5 @@
-//! What the window manager draws around a window: the titlebar and an invisible
-//! surface around the window which can be dragged to resize it.
+//! What the window manager draws around a window: the titlebar, the shadow and
+//! an invisible surface around the window which can be dragged to resize it.
 const Decoration = @This();
 
 const std = @import("std");
@@ -12,6 +12,7 @@ const river = wayland.client.river;
 const draw = @import("draw.zig");
 const geometry = @import("geometry.zig");
 const Seat = @import("Seat.zig");
+const Shadow = @import("Shadow.zig");
 const Window = @import("Window.zig");
 const wm = &@import("main.zig").wm;
 
@@ -34,6 +35,8 @@ handle: *river.DecorationV1,
 handle_viewport: *wp.Viewport,
 handle_buffer: *wl.Buffer,
 handle_rect: ?geometry.Rect = null,
+
+shadow: Shadow,
 
 const Drawn = struct {
     w: i32,
@@ -59,6 +62,7 @@ pub fn create(window: *Window) !*Decoration {
         .handle = try window.obj.getDecorationBelow(handle_surface),
         .handle_viewport = try wm.viewporter.getViewport(handle_surface),
         .handle_buffer = try wm.single_pixel.createU32RgbaBuffer(0, 0, 0, 0),
+        .shadow = try Shadow.create(window),
     };
     Seat.setTarget(bar_surface, &d.bar_target);
     Seat.setTarget(handle_surface, &d.handle_target);
@@ -73,6 +77,7 @@ pub fn destroy(d: *Decoration) void {
     d.handle.destroy();
     d.handle_surface.destroy();
     d.handle_buffer.destroy();
+    d.shadow.destroy();
     wm.gpa.destroy(d);
 }
 
@@ -80,6 +85,7 @@ pub fn destroy(d: *Decoration) void {
 pub fn render(d: *Decoration) !void {
     try d.renderBar();
     d.renderHandle();
+    try d.shadow.render(d.window);
 }
 
 fn renderBar(d: *Decoration) !void {
@@ -119,7 +125,7 @@ fn renderBar(d: *Decoration) !void {
     for (std.enums.values(Button)) |button| {
         const x = d.buttonX(button);
         const hovered = d.hover == button;
-        if (hovered) canvas.rect(if (button == .close) 0xbf616a else wm.config().border.inactive, x, b, frame.title, frame.title);
+        if (hovered) canvas.rect(if (button == .close) 0xbf616a else config.button_hover_bg, x, b, frame.title, frame.title);
         drawButton(canvas.cr, button, want.maximized, if (hovered) 0xffffff else fg, x, b, frame.title);
     }
     d.bar.syncNextCommit();

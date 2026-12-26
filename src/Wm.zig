@@ -20,6 +20,7 @@ const Input = @import("Input.zig");
 const Ipc = @import("Ipc.zig");
 const Output = @import("Output.zig");
 const Seat = @import("Seat.zig");
+const Shadow = @import("Shadow.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
 
@@ -92,6 +93,7 @@ switcher: Switcher = .{},
 displays: Displays = .{},
 input: Input = .{},
 ipc: Ipc = .{},
+shadow_images: Shadow.Images = .{},
 
 fn wm() *Wm {
     return &@import("main.zig").wm;

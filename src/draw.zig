@@ -3,6 +3,24 @@ const std = @import("std");
 const c = @import("c");
 const wl = @import("wayland").client.wl;
 
+pub const Shared = struct {
+    fd: std.posix.fd_t,
+    memory: []align(std.heap.page_size_min) u8,
+
+    /// The compositor keeps its own reference to the memory.
+    pub fn close(shared: Shared) void {
+        std.posix.munmap(shared.memory);
+        _ = std.c.close(shared.fd);
+    }
+};
+
+/// Memory for buffers, filled with zeros.
+pub fn allocateShared(size: usize) !Shared {
+    const fd = try std.posix.memfd_create("zig-wm", std.os.linux.MFD.CLOEXEC);
+    errdefer _ = std.c.close(fd);
+    if (std.c.ftruncate(fd, @intCast(size)) != 0) return error.OutOfMemory;
+    return .{ .fd = fd, .memory = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0) };
+}
 pub const Canvas = struct {
     buffer: *wl.Buffer,
     memory: []align(std.heap.page_size_min) u8,
@@ -13,13 +31,11 @@ pub const Canvas = struct {
 
     fn create(shm: *wl.Shm, w: i32, h: i32) !Canvas {
         const stride = w * 4;
-        const size: usize = @intCast(stride * h);
-        const fd = try std.posix.memfd_create("zig-wm", std.os.linux.MFD.CLOEXEC);
-        defer _ = std.c.close(fd);
-        if (std.c.ftruncate(fd, @intCast(size)) != 0) return error.OutOfMemory;
-        const memory = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
+        const shared = try allocateShared(@intCast(stride * h));
+        defer _ = std.c.close(shared.fd);
+        const memory = shared.memory;
         errdefer std.posix.munmap(memory);
-        const pool = try shm.createPool(fd, @intCast(size));
+        const pool = try shm.createPool(shared.fd, @intCast(memory.len));
         defer pool.destroy();
         const buffer = try pool.createBuffer(0, w, h, stride, .argb8888);
         errdefer buffer.destroy();

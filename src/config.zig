@@ -16,6 +16,7 @@ pub const Config = struct {
     /// Space in pixels between snapped windows and the edges of the output.
     gaps: i32 = 0,
     border: Border = .{},
+    shadow: Shadow = .{},
     titlebar: Titlebar = .{},
     switcher: Switcher = .{},
     /// If false, a window is focused by clicking on it.
@@ -34,9 +35,18 @@ pub const Config = struct {
     modes: []const Mode = &.{},
 
     pub const Border = struct {
-        width: i32 = 2,
-        active: u32 = 0x88c0d0,
-        inactive: u32 = 0x4c566a,
+        width: i32 = 1,
+        active: u32 = 0x1a1d23,
+        inactive: u32 = 0x1a1d23,
+    };
+
+    /// Around windows which are neither maximized nor fullscreen.
+    pub const Shadow = struct {
+        /// Blur in pixels, 0 turns shadows off.
+        size: i32 = 24,
+        /// Strength for the focused window and for the others.
+        active: f64 = 1,
+        inactive: f64 = 0.55,
     };
 
     pub const Titlebar = struct {
@@ -47,6 +57,7 @@ pub const Config = struct {
         active_fg: u32 = 0xeceff4,
         inactive_bg: u32 = 0x2e3440,
         inactive_fg: u32 = 0x7b88a1,
+        button_hover_bg: u32 = 0x4c566a,
     };
 
     pub const Switcher = struct {
@@ -204,6 +215,11 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
     for ([_][]const u8{ config.mouse.move, config.mouse.resize }) |combo| {
         _ = parseButton(combo) catch return invalid(message, "unknown mouse binding", combo);
     }
+    const shadow = &config.shadow;
+    if (shadow.size < 0 or shadow.size > 64) return invalid(message, "size outside 0-64 for", "shadow");
+    // Written so that nan is refused, too.
+    for ([_]f64{ shadow.active, shadow.inactive }) |strength| if (!(strength >= 0 and strength <= 4))
+        return invalid(message, "strength outside 0-4 for", "shadow");
     try validateBinds(config, config.binds, message);
     for (config.modes) |mode| try validateBinds(config, mode.binds, message);
     for (config.rules) |rule| if (rule.workspace) |n| {
@@ -377,4 +393,8 @@ test "report mistakes" {
     message = .fixed(&buf);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .outputs = .{.{ .name = \"DP-3\", .position = .{ 0, -1 } }} }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "DP-3") != null);
+    message = .fixed(&buf);
+    try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 24, .active = -1 } }", &message));
+    try std.testing.expect(mem.indexOf(u8, message.buffered(), "shadow") != null);
+    try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 1000 } }", &message));
 }
