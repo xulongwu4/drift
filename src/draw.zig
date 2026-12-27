@@ -278,7 +278,11 @@ fn centered(center: i32, text_w: i32, left: i32, right: i32) i32 {
 }
 
 pub fn setColor(cr: *c.cairo_t, color: u32) void {
-    c.cairo_set_source_rgb(cr, channel(color, 16), channel(color, 8), channel(color, 0));
+    setColorAlpha(cr, color, 1);
+}
+
+pub fn setColorAlpha(cr: *c.cairo_t, color: u32, opacity: f64) void {
+    c.cairo_set_source_rgba(cr, channel(color, 16), channel(color, 8), channel(color, 0), opacity);
 }
 
 /// Room for one line of text.

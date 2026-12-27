@@ -51,6 +51,8 @@ pub const Config = struct {
         inactive: f64 = 0.55,
     };
 
+    pub const ButtonStyle = enum { colorful, plain };
+
     pub const Titlebar = struct {
         /// 0 turns titlebars off.
         height: i32 = 38,
@@ -59,9 +61,11 @@ pub const Config = struct {
         active_fg: u32 = 0xd8dee9,
         inactive_bg: u32 = 0x2b313c,
         inactive_fg: u32 = 0x8e95a4,
-        /// The buttons of the focused window. In other windows all of them
-        /// have the colour `inactive_button`, except below the pointer.
+        /// The buttons are coloured circles, or symbols in the colour of the title.
         /// Their order and side follow the setting button-layout of GNOME.
+        button_style: ButtonStyle = .colorful,
+        /// The colorful buttons of the focused window. In other windows all of
+        /// them have the colour `inactive_button`, except below the pointer.
         minimize: u32 = 0xebcb8b,
         maximize: u32 = 0xa3be8c,
         close: u32 = 0xbf616a,

@@ -10,6 +10,7 @@ const wp = wayland.client.wp;
 const river = wayland.client.river;
 
 const ButtonLayout = @import("ButtonLayout.zig");
+const cfg = @import("config.zig");
 const draw = @import("draw.zig");
 const geometry = @import("geometry.zig");
 const Seat = @import("Seat.zig");
@@ -124,35 +125,47 @@ fn renderBar(d: *Decoration) !void {
     canvas.textAt(b + @divTrunc(window.w, 2), window.title orelse window.app_id orelse "", config.font, fg, b + space.start, b, space.end - space.start, frame.title);
     for (layout.shown(), 0..) |button, i| {
         const hovered = d.hover == button;
-        const color = if (!focused and !hovered) config.inactive_button else switch (button) {
-            .minimize => config.minimize,
-            .maximize => config.maximize,
-            .close => config.close,
-        };
-        drawButton(canvas.cr, button, hovered, color, b + layout.center(window.w, i), b + @divTrunc(frame.title, 2));
+        const x: f64 = @floatFromInt(b + layout.center(window.w, i));
+        const y: f64 = @floatFromInt(b + @divTrunc(frame.title, 2));
+        switch (config.button_style) {
+            .colorful => {
+                const color = if (!focused and !hovered) config.inactive_button else switch (button) {
+                    .minimize => config.minimize,
+                    .maximize => config.maximize,
+                    .close => config.close,
+                };
+                drawCircle(canvas.cr, x, y, 7.5, 0x000000, 0.17);
+                drawCircle(canvas.cr, x, y, 6.5, color, 1);
+                if (hovered) drawSymbol(canvas.cr, button, .colorful, x, y, 0x242832);
+            },
+            .plain => {
+                if (hovered) drawCircle(canvas.cr, x, y, 10, fg, 0.15);
+                drawSymbol(canvas.cr, button, .plain, x, y, fg);
+            },
+        }
     }
     d.bar.syncNextCommit();
     canvas.commit(d.bar_surface);
     d.drawn = want;
 }
 
-/// A circle, with a symbol in it while the pointer is on it.
-fn drawButton(cr: *c.cairo_t, button: Button, symbol: bool, color: u32, center_x: i32, center_y: i32) void {
-    const x: f64 = @floatFromInt(center_x);
-    const y: f64 = @floatFromInt(center_y);
+fn drawCircle(cr: *c.cairo_t, x: f64, y: f64, radius: f64, color: u32, opacity: f64) void {
     c.cairo_new_path(cr);
-    c.cairo_arc(cr, x, y, 7.5, 0, 2 * std.math.pi);
-    c.cairo_set_source_rgba(cr, 0, 0, 0, 0.17);
+    c.cairo_arc(cr, x, y, radius, 0, 2 * std.math.pi);
+    draw.setColorAlpha(cr, color, opacity);
     c.cairo_fill(cr);
-    c.cairo_arc(cr, x, y, 6.5, 0, 2 * std.math.pi);
-    draw.setColor(cr, color);
-    c.cairo_fill(cr);
-    if (!symbol) return;
+}
 
-    draw.setColor(cr, 0x242832);
+fn drawSymbol(cr: *c.cairo_t, button: Button, style: cfg.Config.ButtonStyle, x: f64, y: f64, color: u32) void {
+    c.cairo_new_path(cr);
+    draw.setColor(cr, color);
     switch (button) {
         .minimize => c.cairo_rectangle(cr, x - 4, y - 1, 8, 2),
-        .maximize => {
+        .maximize => if (style == .plain) {
+            c.cairo_rectangle(cr, x - 3, y - 3, 6, 6);
+            c.cairo_set_line_width(cr, 2);
+            c.cairo_stroke(cr);
+        } else {
             // The corners at the top right and at the bottom left.
             for ([_]f64{ 1, -1 }) |side| {
                 c.cairo_move_to(cr, x + side * 3.5, y - side * 3.5);

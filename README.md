@@ -54,7 +54,8 @@ applications follow too. A change applies at once:
 
     gsettings set org.gnome.desktop.wm.preferences button-layout 'close:minimize,maximize'
 
-Without `gsettings`, the buttons are on the right. Their colours are in `.titlebar`.
+Without `gsettings`, the buttons are on the right. Their colours are in `.titlebar`, and
+`.button_style = .plain` there replaces the coloured circles with symbols in the colour of the title.
 
 `src/config.zig` lists all options and actions with their defaults.
 
