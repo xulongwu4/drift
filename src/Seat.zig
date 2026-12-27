@@ -226,7 +226,7 @@ fn setTimer(seat: *Seat, delay_ms: i32, interval_ms: i32) void {
     _ = linux.timerfd_settime(seat.timer, .{}, &spec, null);
 }
 
-fn timespec(ms: i32) linux.timespec {
+pub fn timespec(ms: i32) linux.timespec {
     return .{ .sec = @divTrunc(ms, 1000), .nsec = @as(isize, @rem(ms, 1000)) * std.time.ns_per_ms };
 }
 
@@ -533,7 +533,7 @@ fn updateHover(seat: *Seat, moved: bool) void {
         .switcher => {
             seat.setCursor(.default);
             // The switcher may open below the pointer, that is not a choice.
-            if (moved) wm.switcher.hover(seat.target_y);
+            if (moved) wm.switcher.hover(seat.target_x, seat.target_y);
         },
     }
 }
@@ -559,7 +559,7 @@ fn press(seat: *Seat, time: u32) void {
             seat.beginResize(window, d.edgesAt(seat.target_x, seat.target_y));
         },
         .switcher => {
-            wm.switcher.click(seat.target_y);
+            wm.switcher.click(seat.target_x, seat.target_y);
             wm.markDirty();
         },
     }

@@ -66,14 +66,16 @@ pub const Config = struct {
     };
 
     pub const Switcher = struct {
-        width: i32 = 720,
-        row_height: i32 = 40,
-        font: [:0]const u8 = "Sans 12",
-        bg: u32 = 0x2e3440,
+        /// Largest height of the pictures of the windows, 40-600.
+        preview_height: i32 = 160,
+        font: [:0]const u8 = "Sans 10",
+        icon_theme: []const u8 = "hicolor",
+        bg: u32 = 0x2b313c,
         fg: u32 = 0xd8dee9,
-        dim: u32 = 0x7b88a1,
-        selected_bg: u32 = 0x88c0d0,
-        selected_fg: u32 = 0x2e3440,
+        dim: u32 = 0x8e95a4,
+        selected_bg: u32 = 0x3b4252,
+        /// The frame of the selected window, also the active workspace in waybar.
+        accent: u32 = 0x88c0d0,
     };
 
     pub const Mouse = struct {
@@ -225,6 +227,8 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
     // Written so that nan is refused, too.
     for ([_]f64{ shadow.active, shadow.inactive }) |strength| if (!(strength >= 0 and strength <= 4))
         return invalid(message, "strength outside 0-4 for", "shadow");
+    const preview_height = config.switcher.preview_height;
+    if (preview_height < 40 or preview_height > 600) return invalid(message, "preview_height outside 40-600 for", "switcher");
     try validateBinds(config, config.binds, message);
     for (config.modes) |mode| try validateBinds(config, mode.binds, message);
     for (config.rules) |rule| if (rule.workspace) |n| {
@@ -402,4 +406,7 @@ test "report mistakes" {
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 24, .active = -1 } }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "shadow") != null);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 1000 } }", &message));
+    message = .fixed(&buf);
+    try std.testing.expectError(error.InvalidConfig, testParse(".{ .switcher = .{ .preview_height = 0 } }", &message));
+    try std.testing.expect(mem.indexOf(u8, message.buffered(), "switcher") != null);
 }

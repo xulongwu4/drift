@@ -17,8 +17,10 @@ const Direction = geometry.Direction;
 const Rect = geometry.Rect;
 const Displays = @import("Displays.zig");
 const Input = @import("Input.zig");
+const Icons = @import("Icons.zig");
 const Ipc = @import("Ipc.zig");
 const Output = @import("Output.zig");
+const Previews = @import("Previews.zig");
 const Seat = @import("Seat.zig");
 const Shadow = @import("Shadow.zig");
 const Switcher = @import("Switcher.zig");
@@ -90,6 +92,8 @@ mode: usize = 0,
 
 seat: Seat = .{},
 switcher: Switcher = .{},
+previews: Previews = .{},
+icons: Icons = .{},
 displays: Displays = .{},
 input: Input = .{},
 ipc: Ipc = .{},
@@ -512,6 +516,7 @@ pub fn setConfig(w: *Wm, loaded: cfg.Loaded) void {
 
 pub fn applyConfig(w: *Wm) void {
     w.generation += 1;
+    w.icons.clear();
     for (w.config().env) |env| w.env.put(env.name, env.value) catch oom();
     if (w.seat.bound) w.seat.createBindings() catch |err| log.err("failed to create key bindings: {t}", .{err});
     w.displays.apply();

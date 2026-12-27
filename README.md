@@ -51,6 +51,9 @@ new login.
 
 `src/config.zig` lists all options and actions with their defaults.
 
+The window switcher takes application icons from `.switcher.icon_theme`, which is `hicolor` if it is not
+set. SVG icons need librsvg, which is loaded when it is installed.
+
 ## Default keys
 
 | Key | Action |

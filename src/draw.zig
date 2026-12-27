@@ -3,6 +3,8 @@ const std = @import("std");
 const c = @import("c");
 const wl = @import("wayland").client.wl;
 
+const Rect = @import("geometry.zig").Rect;
+
 pub const Shared = struct {
     fd: std.posix.fd_t,
     memory: []align(std.heap.page_size_min) u8,
@@ -21,6 +23,7 @@ pub fn allocateShared(size: usize) !Shared {
     if (std.c.ftruncate(fd, @intCast(size)) != 0) return error.OutOfMemory;
     return .{ .fd = fd, .memory = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0) };
 }
+
 pub const Canvas = struct {
     buffer: *wl.Buffer,
     memory: []align(std.heap.page_size_min) u8,
@@ -69,6 +72,45 @@ pub const Canvas = struct {
         c.cairo_fill(canvas.cr);
     }
 
+    /// Make everything transparent.
+    pub fn clear(canvas: *Canvas) void {
+        c.cairo_save(canvas.cr);
+        c.cairo_set_operator(canvas.cr, c.CAIRO_OPERATOR_CLEAR);
+        c.cairo_paint(canvas.cr);
+        c.cairo_restore(canvas.cr);
+    }
+
+    pub fn roundRect(canvas: *Canvas, color: u32, box: Rect, radius: f64) void {
+        roundPath(canvas.cr, box, radius, 0);
+        setColor(canvas.cr, color);
+        c.cairo_fill(canvas.cr);
+    }
+
+    /// A line of this width along the inside of the edge.
+    pub fn outline(canvas: *Canvas, color: u32, box: Rect, radius: f64, width: f64) void {
+        roundPath(canvas.cr, box, radius, width / 2);
+        setColor(canvas.cr, color);
+        c.cairo_set_line_width(canvas.cr, width);
+        c.cairo_stroke(canvas.cr);
+    }
+
+    /// Scale an image to the box.
+    pub fn image(canvas: *Canvas, source: *c.cairo_surface_t, box: Rect, radius: f64, opacity: f64) void {
+        const cr = canvas.cr;
+        const w: f64 = @floatFromInt(c.cairo_image_surface_get_width(source));
+        const h: f64 = @floatFromInt(c.cairo_image_surface_get_height(source));
+        if (w == 0 or h == 0) return;
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        roundPath(cr, box, radius, 0);
+        c.cairo_clip(cr);
+        c.cairo_translate(cr, @floatFromInt(box.x), @floatFromInt(box.y));
+        c.cairo_scale(cr, @as(f64, @floatFromInt(box.w)) / w, @as(f64, @floatFromInt(box.h)) / h);
+        c.cairo_set_source_surface(cr, source, 0, 0);
+        c.cairo_pattern_set_extend(c.cairo_get_source(cr), c.CAIRO_EXTEND_PAD);
+        c.cairo_paint_with_alpha(cr, opacity);
+    }
+
     /// Draw one line of text, vertically centered and shortened to the width.
     pub fn text(canvas: *Canvas, string: []const u8, font: [:0]const u8, color: u32, x: i32, y: i32, w: i32, h: i32) void {
         canvas.textAt(null, string, font, color, x, y, w, h);
@@ -103,6 +145,132 @@ pub const Canvas = struct {
     }
 };
 
+fn roundPath(cr: *c.cairo_t, box: Rect, radius: f64, inset: f64) void {
+    const left = @as(f64, @floatFromInt(box.x)) + inset;
+    const top = @as(f64, @floatFromInt(box.y)) + inset;
+    const right = @as(f64, @floatFromInt(box.right())) - inset;
+    const bottom = @as(f64, @floatFromInt(box.bottom())) - inset;
+    const r = radius - inset;
+    const quarter = std.math.pi / 2.0;
+    c.cairo_new_path(cr);
+    c.cairo_arc(cr, left + r, top + r, r, 2 * quarter, 3 * quarter);
+    c.cairo_arc(cr, right - r, top + r, r, 3 * quarter, 4 * quarter);
+    c.cairo_arc(cr, right - r, bottom - r, r, 0, quarter);
+    c.cairo_arc(cr, left + r, bottom - r, r, quarter, 2 * quarter);
+    c.cairo_close_path(cr);
+}
+
+/// The order of the channels in memory.
+pub const Order = enum {
+    bgra,
+    bgrx,
+    bgr,
+    rgba,
+    rgbx,
+    rgb,
+
+    pub fn bytes(order: Order) usize {
+        return @tagName(order).len;
+    }
+};
+
+/// Make a smaller copy of an image. Every new pixel is the average of the
+/// pixels which it covers.
+pub fn shrink(gpa: std.mem.Allocator, pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32, order: Order) !*c.cairo_surface_t {
+    return switch (order) {
+        inline else => |known| shrinkFrom(known, gpa, pixels, w, h, to_w, to_h),
+    };
+}
+
+fn shrinkFrom(comptime order: Order, gpa: std.mem.Allocator, pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32) !*c.cairo_surface_t {
+    const names = @tagName(order);
+    const blue = comptime std.mem.indexOfScalar(u8, names, 'b').?;
+    const red = comptime std.mem.indexOfScalar(u8, names, 'r').?;
+    const alpha = comptime std.mem.indexOfScalar(u8, names, 'a');
+    std.debug.assert(to_w > 0 and to_h > 0 and to_w <= w and to_h <= h);
+    const columns: usize = @intCast(to_w);
+    const rows: usize = @intCast(to_h);
+    const width: usize = @intCast(w);
+    const Pixel = @Vector(4, f32);
+
+    const across = try gpa.alloc(Share, width);
+    defer gpa.free(across);
+    for (across, 0..) |*share, x| share.* = .init(x, width, columns);
+    // The sum of the old rows which belong to the current new row.
+    const sums = try gpa.alloc([names.len]f32, width);
+    defer gpa.free(sums);
+    @memset(sums, @splat(0));
+    // The last pixel can have a rest of zero for a column after the end.
+    const line = try gpa.alloc(Pixel, columns + 1);
+    defer gpa.free(line);
+
+    const result = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, to_w, to_h) orelse return error.OutOfMemory;
+    errdefer c.cairo_surface_destroy(result);
+    const data = c.cairo_image_surface_get_data(result) orelse return error.OutOfMemory;
+    const stride: usize = @intCast(@divExact(c.cairo_image_surface_get_stride(result), 4));
+    const target: [*]u32 = @ptrCast(@alignCast(data));
+
+    // Most of the time is spent on the old rows, so they are only added up here.
+    const flat: []f32 = @ptrCast(sums);
+    const height: usize = @intCast(h);
+    for (0..height) |y| {
+        const row = pixels[y * flat.len ..][0..flat.len];
+        const down: Share = .init(y, height, rows);
+        addScaled(flat, row, down.first);
+        if ((y + 1) * rows < (down.index + 1) * height) continue;
+
+        @memset(line, @splat(0));
+        for (sums, across) |pixel, share| {
+            // This is the order of cairo.
+            const value: Pixel = .{ pixel[blue], pixel[1], pixel[red], if (alpha) |a| pixel[a] else 0 };
+            line[share.index] += value * @as(Pixel, @splat(share.first));
+            line[share.index + 1] += value * @as(Pixel, @splat(share.rest));
+        }
+        for (target[down.index * stride ..][0..columns], line[0..columns]) |*to, value| {
+            var bytes: @Vector(4, u8) = @intFromFloat(@min(@round(value), @as(Pixel, @splat(255))));
+            if (alpha == null) bytes[3] = 255;
+            to.* = @bitCast(bytes);
+        }
+        @memset(flat, 0);
+        addScaled(flat, row, down.rest);
+    }
+    c.cairo_surface_mark_dirty(result);
+    return result;
+}
+
+/// Written with vectors because the compiler does not find them by itself, which
+/// makes shrink() four times slower.
+fn addScaled(sums: []f32, values: []const u8, factor: f32) void {
+    const n = 16;
+    const Floats = @Vector(n, f32);
+    var i: usize = 0;
+    while (i + n <= sums.len) : (i += n) {
+        const some: Floats = @floatFromInt(@as(@Vector(n, u8), values[i..][0..n].*));
+        sums[i..][0..n].* = @as(Floats, sums[i..][0..n].*) + some * @as(Floats, @splat(factor));
+    }
+    for (sums[i..], values[i..]) |*sum, value| sum.* += @as(f32, @floatFromInt(value)) * factor;
+}
+
+/// The part of an old pixel which belongs to the new pixel `index`, and the
+/// part which belongs to the one after it. Both are fractions of a new pixel.
+const Share = struct {
+    index: usize,
+    first: f32,
+    rest: f32,
+
+    fn init(position: usize, old: usize, new: usize) Share {
+        const start = position * new;
+        const index = start / old;
+        const first = @min(new, (index + 1) * old - start);
+        const all: f32 = @floatFromInt(old);
+        return .{
+            .index = index,
+            .first = @as(f32, @floatFromInt(first)) / all,
+            .rest = @as(f32, @floatFromInt(new - first)) / all,
+        };
+    }
+};
+
 /// Where to start a text of this width so that its middle is at `center`, or as
 /// close to it as possible between `left` and `right`.
 fn centered(center: i32, text_w: i32, left: i32, right: i32) i32 {
@@ -111,6 +279,14 @@ fn centered(center: i32, text_w: i32, left: i32, right: i32) i32 {
 
 pub fn setColor(cr: *c.cairo_t, color: u32) void {
     c.cairo_set_source_rgb(cr, channel(color, 16), channel(color, 8), channel(color, 0));
+}
+
+/// Room for one line of text.
+pub fn lineHeight(font: [:0]const u8) i32 {
+    const description = c.pango_font_description_from_string(font.ptr);
+    defer c.pango_font_description_free(description);
+    const points = @as(f64, @floatFromInt(c.pango_font_description_get_size(description))) / c.PANGO_SCALE;
+    return @intFromFloat(@ceil(points * 96 / 72 * 1.4));
 }
 
 fn channel(color: u32, shift: u5) f64 {
@@ -146,4 +322,35 @@ test "centred text makes room for what is beside it" {
     try std.testing.expectEqual(110, centered(300, 380, 10, 500));
     try std.testing.expectEqual(80, centered(300, 420, 10, 500));
     try std.testing.expectEqual(10, centered(300, 490, 10, 500));
+}
+
+fn testShrink(pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32, order: Order, expected: []const u32) !void {
+    const surface = try shrink(std.testing.allocator, pixels, w, h, to_w, to_h, order);
+    defer c.cairo_surface_destroy(surface);
+    const stride: usize = @intCast(@divExact(c.cairo_image_surface_get_stride(surface), 4));
+    const data: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface).?));
+    for (expected, 0..) |pixel, i| {
+        const columns: usize = @intCast(to_w);
+        try std.testing.expectEqual(pixel, data[i / columns * stride + i % columns]);
+    }
+}
+
+test "a smaller image is the average of the pixels it covers" {
+    try testShrink(&.{ 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100 }, 2, 2, 1, 1, .bgr, &.{0xff191919});
+    // The middle pixel belongs to both halves.
+    try testShrink(&.{ 90, 0, 0, 0, 0, 0, 30, 0, 0 }, 3, 1, 2, 1, .bgr, &.{ 0xff00003c, 0xff000014 });
+    try testShrink(&.{ 3, 2, 1, 255, 16, 32, 64, 128 }, 1, 2, 1, 2, .bgra, &.{ 0xff010203, 0x80402010 });
+}
+
+test "a smaller image has the channels in the order of cairo" {
+    // Long enough for the vectors.
+    var wide: [28 * 3]u8 = undefined;
+    for (0..28) |i| wide[i * 3 ..][0..3].* = if (i < 14) .{ 10, 20, 30 } else .{ 30, 40, 50 };
+    try testShrink(&wide, 7, 4, 1, 1, .bgr, &.{0xff281e14});
+    try testShrink(&.{ 3, 2, 1, 128 }, 1, 1, 1, 1, .bgra, &.{0x80010203});
+    try testShrink(&.{ 3, 2, 1, 0 }, 1, 1, 1, 1, .bgrx, &.{0xff010203});
+    try testShrink(&.{ 3, 2, 1 }, 1, 1, 1, 1, .bgr, &.{0xff010203});
+    try testShrink(&.{ 1, 2, 3, 128 }, 1, 1, 1, 1, .rgba, &.{0x80010203});
+    try testShrink(&.{ 1, 2, 3, 0 }, 1, 1, 1, 1, .rgbx, &.{0xff010203});
+    try testShrink(&.{ 1, 2, 3 }, 1, 1, 1, 1, .rgb, &.{0xff010203});
 }

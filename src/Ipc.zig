@@ -210,7 +210,7 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer) ![]const u8 {
                     false;
                 if (w.end > 0) try w.writeAll("  ");
                 if (here) {
-                    try w.print("<span color='#{x:0>6}'><b>{d}</b></span>", .{ wm.config().switcher.selected_bg, ws.number });
+                    try w.print("<span color='#{x:0>6}'><b>{d}</b></span>", .{ wm.config().switcher.accent, ws.number });
                 } else {
                     try w.print("{d}", .{ws.number});
                 }

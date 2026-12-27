@@ -6,6 +6,7 @@ const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const river = wayland.client.river;
 const zwlr = wayland.client.zwlr;
+const ext = wayland.client.ext;
 
 const cfg = @import("config.zig");
 const Ipc = @import("Ipc.zig");
@@ -169,6 +170,9 @@ const Globals = struct {
     input_manager: ?*river.InputManagerV1 = null,
     libinput: ?*river.LibinputConfigV1 = null,
     output_manager: ?*zwlr.OutputManagerV1 = null,
+    toplevels: ?*ext.ForeignToplevelListV1 = null,
+    capture_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
+    copier: ?*ext.ImageCopyCaptureManagerV1 = null,
 };
 
 fn handleRegistry(registry: *wl.Registry, event: wl.Registry.Event, globals: *Globals) void {
@@ -222,6 +226,8 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     wm.listen();
     if (globals.output_manager) |manager| wm.displays.init(manager);
     if (globals.input_manager) |manager| wm.input.init(manager, globals.libinput);
+    wm.previews.init(globals.toplevels, globals.capture_sources, globals.copier);
+    try wm.switcher.init();
     wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
     wm.applyConfig();
     const watcher = watchConfig(init) catch |err| blk: {
@@ -264,7 +270,7 @@ fn loop(display: *wl.Display, watcher: i32) !void {
         fds.clearRetainingCapacity();
         const out: i16 = if (blocked) posix.POLL.OUT else 0;
         try fds.append(wm.gpa, .{ .fd = display.getFd(), .events = posix.POLL.IN | out, .revents = 0 });
-        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd }) |fd| {
+        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd, wm.switcher.timer }) |fd| {
             try fds.append(wm.gpa, .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 });
         }
         const clients = wm.ipc.clients.items;
@@ -289,8 +295,9 @@ fn loop(display: *wl.Display, watcher: i32) !void {
             }
         }
         if (fds.items[2].revents != 0) wm.seat.handleTimer();
-        for (clients, fds.items[4..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
+        for (clients, fds.items[5..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
         if (fds.items[3].revents != 0) wm.ipc.accept();
+        if (fds.items[4].revents != 0) wm.switcher.handleTimer();
         wm.ipc.prune();
     }
 }
@@ -327,6 +334,8 @@ test {
     _ = @import("geometry.zig");
     _ = @import("Shadow.zig");
     _ = @import("Decoration.zig");
+    _ = @import("Icons.zig");
+    _ = @import("Switcher.zig");
     _ = @import("draw.zig");
     _ = cfg;
 }

@@ -1,6 +1,7 @@
 const Window = @This();
 
 const std = @import("std");
+const c = @import("c");
 const river = @import("wayland").client.river;
 
 const config = @import("config.zig");
@@ -53,6 +54,8 @@ x: i32 = 0,
 y: i32 = 0,
 
 decoration: ?*Decoration = null,
+/// A small picture of the content for the switcher, from the last time it was open.
+picture: ?*c.cairo_surface_t = null,
 
 sent: struct {
     size: ?[2]i32 = null,
@@ -84,6 +87,7 @@ pub fn destroy(window: *Window) void {
     if (window.decoration) |d| d.destroy();
     window.node.destroy();
     window.obj.destroy();
+    if (window.picture) |picture| c.cairo_surface_destroy(picture);
     if (window.identifier) |s| wm.gpa.free(s);
     if (window.app_id) |s| wm.gpa.free(s);
     if (window.title) |s| wm.gpa.free(s);
