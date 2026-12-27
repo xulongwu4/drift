@@ -369,6 +369,7 @@ pub fn removeOutput(w: *Wm, output: *Output) void {
     }
     w.evacuate(output);
     w.seat.forgetOutput(output);
+    w.switcher.forget(.{ .output = output });
     output.destroy();
 }
 
@@ -462,7 +463,7 @@ pub fn removeWindow(w: *Wm, window: *Window) void {
         other.parent = null;
     };
     w.seat.forgetWindow(window);
-    w.switcher.forgetWindow(window);
+    w.switcher.forget(.{ .window = window });
     if (w.focused == window) w.refocus();
     window.destroy();
 }

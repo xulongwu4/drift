@@ -30,6 +30,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("wp_cursor_shape_manager_v1", 1);
     scanner.generate("ext_foreign_toplevel_list_v1", 1);
     scanner.generate("ext_foreign_toplevel_image_capture_source_manager_v1", 1);
+    scanner.generate("ext_output_image_capture_source_manager_v1", 1);
     scanner.generate("ext_image_copy_capture_manager_v1", 1);
     scanner.generate("river_window_manager_v1", 4);
     scanner.generate("river_xkb_bindings_v1", 3);

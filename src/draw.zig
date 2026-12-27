@@ -277,6 +277,31 @@ fn shrinkFrom(comptime order: Order, gpa: std.mem.Allocator, pixels: []const u8,
     return result;
 }
 
+pub fn isSideways(transform: wl.Output.Transform) bool {
+    return @backingInt(transform) & 1 != 0;
+}
+
+/// A copy of a picture from an output with this transform, the right way up.
+pub fn upright(picture: *c.cairo_surface_t, transform: wl.Output.Transform) !*c.cairo_surface_t {
+    if (transform == .normal) return c.cairo_surface_reference(picture).?;
+    const w = c.cairo_image_surface_get_width(picture);
+    const h = c.cairo_image_surface_get_height(picture);
+    const to_w, const to_h = if (isSideways(transform)) .{ h, w } else .{ w, h };
+    const result = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, to_w, to_h) orelse return error.OutOfMemory;
+    errdefer c.cairo_surface_destroy(result);
+    const cr = c.cairo_create(result) orelse return error.OutOfMemory;
+    defer c.cairo_destroy(cr);
+    const bits: u32 = @intCast(@backingInt(transform));
+    const quarters: f64 = @floatFromInt(bits & 3);
+    c.cairo_translate(cr, @as(f64, @floatFromInt(to_w)) / 2, @as(f64, @floatFromInt(to_h)) / 2);
+    c.cairo_rotate(cr, quarters * std.math.pi / 2);
+    if (bits & 4 != 0) c.cairo_scale(cr, -1, 1);
+    c.cairo_set_source_surface(cr, picture, @as(f64, @floatFromInt(w)) / -2, @as(f64, @floatFromInt(h)) / -2);
+    c.cairo_pattern_set_filter(c.cairo_get_source(cr), c.CAIRO_FILTER_NEAREST);
+    c.cairo_paint(cr);
+    return result;
+}
+
 /// Written with vectors because the compiler does not find them by itself, which
 /// makes shrink() four times slower.
 fn addScaled(sums: []f32, values: []const u8, factor: f32) void {

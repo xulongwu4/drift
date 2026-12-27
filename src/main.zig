@@ -25,6 +25,7 @@ const usage =
     \\       zig-wm watch <topic> [output]     print workspaces, title or mode for waybar
     \\       zig-wm windows                    list the windows as JSON
     \\       zig-wm activate <id>              switch to a window from that list
+    \\       zig-wm pick                       choose a monitor or window to share, for a portal
     \\
     \\options:
     \\  --config <path>   default: $XDG_CONFIG_HOME/zig-wm/config.zon
@@ -58,6 +59,8 @@ pub fn main(init: std.process.Init) !void {
         if (rest.len != 2) fail(usage, .{});
         return talk(init, arena, rest);
     }
+
+    if (std.mem.eql(u8, command, "pick")) return pick(init, arena);
 
     const path = config_path orelse try userPath(init, arena, "zig-wm/config.zon") orelse fail("HOME is not set\n", .{});
     var message: std.Io.Writer.Allocating = .init(arena);
@@ -143,12 +146,8 @@ fn talk(init: std.process.Init, arena: std.mem.Allocator, words: []const [:0]con
     }
     try line.writer.writeByte('\n');
 
+    const fd = try send(init, line.written());
     var buf: [4096]u8 = undefined;
-    const addr = try Ipc.address(try Ipc.socketPath(&buf, init.environ_map));
-    const fd: i32 = @intCast(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0));
-    if (linux.errno(linux.connect(fd, &addr, @sizeOf(linux.sockaddr.un))) != .SUCCESS) fail("zig-wm is not running\n", .{});
-    const text = line.written();
-    _ = linux.sendto(fd, text.ptr, text.len, linux.MSG.NOSIGNAL, null, 0);
     var failed: ?bool = null;
     while (true) {
         const n = try posix.read(fd, &buf);
@@ -158,6 +157,55 @@ fn talk(init: std.process.Init, arena: std.mem.Allocator, words: []const [:0]con
         _ = linux.write(1, &buf, n);
     }
     if (failed orelse false) std.process.exit(1);
+}
+
+/// Send a line to the running window manager. Returns the socket for the answer.
+fn send(init: std.process.Init, line: []const u8) !i32 {
+    var buf: [256]u8 = undefined;
+    const addr = try Ipc.address(try Ipc.socketPath(&buf, init.environ_map));
+    const fd: i32 = @intCast(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0));
+    if (linux.errno(linux.connect(fd, &addr, @sizeOf(linux.sockaddr.un))) != .SUCCESS) fail("zig-wm is not running\n", .{});
+    _ = linux.sendto(fd, line.ptr, line.len, linux.MSG.NOSIGNAL, null, 0);
+    return fd;
+}
+
+/// Let the user choose what to share and print it. xdg-desktop-portal-wlr can send a list
+/// of what the application accepts, then the answer is a line of it.
+fn pick(init: std.process.Init, arena: std.mem.Allocator) !void {
+    const list = if (std.c.isatty(0) != 0) "" else try readAll(arena, 0);
+    const outputs = std.mem.startsWith(u8, list, "Monitor: ");
+    const windows = std.mem.startsWith(u8, list, "Window: ") or std.mem.indexOf(u8, list, "\nWindow: ") != null;
+    const answer = try readAll(arena, try send(init, if (outputs == windows) "pick\n" else if (outputs) "pick outputs\n" else "pick windows\n"));
+    const choice = std.mem.trimEnd(u8, answer, "\n");
+    if (choice.len == 0) std.process.exit(1);
+    const line = if (list.len == 0) choice else findChoice(list, choice) orelse fail("not in the list: {s}\n", .{choice});
+    const text = try std.fmt.allocPrint(arena, "{s}\n", .{line});
+    _ = linux.write(1, text.ptr, text.len);
+}
+
+/// The lines are "Monitor: <name> <description>" and "Window: <title> (<id>)".
+fn findChoice(list: []const u8, choice: []const u8) ?[]const u8 {
+    var lines = std.mem.tokenizeScalar(u8, list, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.cutPrefix(u8, choice, "Window: ")) |id| {
+            const rest = std.mem.cutSuffix(u8, line, ")") orelse continue;
+            if (std.mem.startsWith(u8, line, "Window: ") and std.mem.endsWith(u8, std.mem.cutSuffix(u8, rest, id) orelse continue, " (")) return line;
+        } else {
+            const rest = std.mem.cutPrefix(u8, line, choice) orelse continue;
+            if (rest.len == 0 or rest[0] == ' ') return line;
+        }
+    }
+    return null;
+}
+
+fn readAll(arena: std.mem.Allocator, fd: i32) ![]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    while (true) {
+        try text.ensureUnusedCapacity(arena, 4096);
+        const n = try posix.read(fd, text.unusedCapacitySlice());
+        if (n == 0) return text.items;
+        text.items.len += n;
+    }
 }
 
 const Globals = struct {
@@ -173,7 +221,8 @@ const Globals = struct {
     libinput: ?*river.LibinputConfigV1 = null,
     output_manager: ?*zwlr.OutputManagerV1 = null,
     toplevels: ?*ext.ForeignToplevelListV1 = null,
-    capture_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
+    window_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
+    output_sources: ?*ext.OutputImageCaptureSourceManagerV1 = null,
     copier: ?*ext.ImageCopyCaptureManagerV1 = null,
 };
 
@@ -228,7 +277,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     wm.listen();
     if (globals.output_manager) |manager| wm.displays.init(manager);
     if (globals.input_manager) |manager| wm.input.init(manager, globals.libinput);
-    wm.previews.init(globals.toplevels, globals.capture_sources, globals.copier);
+    wm.previews.init(globals.toplevels, globals.window_sources, globals.output_sources, globals.copier);
     try wm.switcher.init();
     wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
     wm.applyConfig();
@@ -303,6 +352,7 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
         while (!display.prepareRead()) {
             if (display.dispatchPending() != .SUCCESS) return disconnected(display);
         }
+        wm.ipc.prune();
         const blocked = display.flush() == .AGAIN;
 
         fds.clearRetainingCapacity();
@@ -347,7 +397,6 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
             if (button_layout >= 0) _ = linux.close(button_layout);
             button_layout = askButtonLayout();
         }
-        wm.ipc.prune();
     }
 }
 
@@ -387,6 +436,22 @@ test {
     _ = @import("Switcher.zig");
     _ = @import("draw.zig");
     _ = cfg;
+}
+
+test "the choice is found in the list of the portal" {
+    const list =
+        \\Monitor: DP-1 Some Company (DP-1)
+        \\Monitor: DP-11 Other Company (DP-11)
+        \\Window: about (bbb) (aaa)
+        \\Window:  (bbb)
+        \\
+    ;
+    try std.testing.expectEqualStrings("Monitor: DP-1 Some Company (DP-1)", findChoice(list, "Monitor: DP-1").?);
+    try std.testing.expectEqualStrings("Monitor: DP-11 Other Company (DP-11)", findChoice(list, "Monitor: DP-11").?);
+    try std.testing.expectEqualStrings("Window: about (bbb) (aaa)", findChoice(list, "Window: aaa").?);
+    try std.testing.expectEqualStrings("Window:  (bbb)", findChoice(list, "Window: bbb").?);
+    try std.testing.expectEqual(null, findChoice(list, "Window: bb"));
+    try std.testing.expectEqual(null, findChoice(list, "Monitor: DP"));
 }
 
 test "the built-in configuration is valid" {

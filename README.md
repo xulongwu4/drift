@@ -41,6 +41,7 @@ environment and autostart.
 | `zig-wm watch <workspaces\|title\|mode>` | Print JSON lines for waybar |
 | `zig-wm windows` | List the windows as JSON, the most recently used one first |
 | `zig-wm activate <id>` | Switch to a window from that list |
+| `zig-wm pick` | Choose a monitor or a window to share and print it, see below |
 
 `--config <path>` selects another file. `--no-autostart` skips the autostart commands.
 
@@ -82,6 +83,18 @@ Then add this module. Waybar does not expand `~` in the path:
     }
 
 In the CSS, the buttons are `#workspaces button`, and those of visible workspaces have the class `active`.
+
+### Screen sharing
+
+Install `xdg-desktop-portal-wlr` 0.8 or newer. By itself it offers only monitors. To choose from pictures of the
+monitors and windows, put this in `~/.config/xdg-desktop-portal-wlr/config`:
+
+    [screencast]
+    chooser_type=dmenu
+    chooser_cmd=$HOME/.local/bin/zig-wm pick
+
+Then restart the portal with `systemctl --user restart xdg-desktop-portal-wlr.service`. In the picker, use the
+arrow keys and Return, or click. Escape cancels.
 
 ## Default keys
 

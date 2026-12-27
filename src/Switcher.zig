@@ -1,5 +1,6 @@
 //! The window switcher (Alt+Tab). It shows a card with a picture for every
-//! window.
+//! window. As a picker, it lets the user choose a window or an output for a
+//! program which wants to share it.
 //!
 //! If it is opened by a key with modifiers, releasing them picks the window.
 //! Otherwise it stays open until a window is picked with Return or the mouse.
@@ -19,6 +20,7 @@ const draw = @import("draw.zig");
 const geometry = @import("geometry.zig");
 const Rect = geometry.Rect;
 const Icons = @import("Icons.zig");
+const Ipc = @import("Ipc.zig");
 const Output = @import("Output.zig");
 const Seat = @import("Seat.zig");
 const Window = @import("Window.zig");
@@ -71,6 +73,25 @@ const key_list = [_]Key{
     .{ .sym = .Tab, .shift = true, .command = .prev },
 };
 
+/// What a card stands for. The switcher itself has only windows.
+pub const Item = union(enum) {
+    window: *Window,
+    output: *Output,
+
+    fn picture(item: Item) ?*c.cairo_surface_t {
+        return switch (item) {
+            inline else => |owner| owner.picture,
+        };
+    }
+
+    fn pictureWidth(item: Item) i32 {
+        return switch (item) {
+            .window => |window| pictureSize(window.w, window.h).w,
+            .output => |output| pictureSize(output.rect.w, output.rect.h).w,
+        };
+    }
+};
+
 const Surface = struct {
     wl_surface: *wl.Surface,
     shell: *river.ShellSurfaceV1,
@@ -87,9 +108,14 @@ timer: i32 = -1,
 mods: cfg.Modifiers = .{},
 watched: cfg.Modifiers = .{},
 scope: cfg.Action.SwitcherAction.Scope = .all,
-windows: std.ArrayList(*Window) = .empty,
+/// The program which gets the choice. Without one, the chosen window gets the focus.
+client: ?*Ipc.Client = null,
+/// Where the panel is. It stays there if the pointer moves to another output.
+output: ?*Output = null,
+/// The outputs come first.
+items: std.ArrayList(Item) = .empty,
 selected: usize = 0,
-/// Where the windows were drawn. Rows which do not fit are outside of `list`.
+/// Where the items were drawn. Rows which do not fit are outside of `list`.
 cards: std.ArrayList(Rect) = .empty,
 list: Rect = .{},
 first_row: i32 = 0,
@@ -125,7 +151,7 @@ pub fn shellSurface(s: *const Switcher) ?*river.ShellSurfaceV1 {
 pub fn step(s: *Switcher, action: cfg.Action.SwitcherAction, mods: cfg.Modifiers) void {
     if (s.open) return s.advance(action.step == .next);
 
-    s.windows.clearRetainingCapacity();
+    s.items.clearRetainingCapacity();
     for (wm.recent.items) |window| {
         const include = switch (action.scope) {
             .all => true,
@@ -135,29 +161,56 @@ pub fn step(s: *Switcher, action: cfg.Action.SwitcherAction, mods: cfg.Modifiers
             else
                 true,
         };
-        if (include and !window.new) s.windows.append(wm.gpa, window) catch Wm.oom();
+        if (include and !window.new) s.items.append(wm.gpa, .{ .window = window }) catch Wm.oom();
     }
-    if (s.windows.items.len == 0) return;
-    s.open = true;
+    if (s.items.items.len == 0) return;
     s.scope = if (action.scope == .app and wm.focused == null) .all else action.scope;
+    s.start(mods);
+    // Start with the previous window, not with the current one.
+    if (action.step == .prev or s.items.items[0].window == wm.focused) s.advance(action.step == .next);
+}
+
+/// Let the user choose what a program may share.
+pub fn pick(s: *Switcher, client: *Ipc.Client, outputs: bool, windows: bool) void {
+    s.finish(false);
+    s.items.clearRetainingCapacity();
+    if (outputs) for (wm.outputs.items) |output| {
+        if (output.name != null) s.items.append(wm.gpa, .{ .output = output }) catch Wm.oom();
+    };
+    if (windows) for (wm.recent.items) |window| {
+        if (!window.new and window.identifier != null) s.items.append(wm.gpa, .{ .window = window }) catch Wm.oom();
+    };
+    if (s.items.items.len == 0 or wm.locked or wm.active_output == null) {
+        client.closed = true;
+        return;
+    }
+    s.client = client;
+    s.start(.{});
+    for (s.items.items, 0..) |item, i| {
+        if (item == .output and item.output == wm.active_output) s.selected = i;
+    }
+    wm.markDirty();
+}
+
+fn start(s: *Switcher, mods: cfg.Modifiers) void {
+    s.open = true;
+    s.output = wm.active_output;
     s.mods = mods;
     s.mods.shift = false;
     s.selected = 0;
     s.first_row = 0;
     s.cards.clearRetainingCapacity();
     s.setTimer(interval_ms);
-    wm.previews.start(s.windows.items);
+    wm.previews.start(s.items.items);
     wm.focus_dirty = true;
-    // Start with the previous window, not with the current one.
-    if (action.step == .prev or s.windows.items[0] == wm.focused) s.advance(action.step == .next);
 }
 
 fn advance(s: *Switcher, forward: bool) void {
-    const n = s.windows.items.len;
+    const n = s.items.items.len;
     s.selected = (s.selected + (if (forward) 1 else n - 1)) % n;
 }
 
-/// Select the closest window in the row above or below.
+/// Select the closest item in the row above or below.
 fn moveRow(s: *Switcher, dir: geometry.Direction) void {
     if (s.selected >= s.cards.items.len) return;
     s.selected = geometry.nearest(s.cards.items[s.selected], s.cards.items, dir) orelse return;
@@ -174,17 +227,24 @@ pub fn finish(s: *Switcher, accept: bool) void {
         if (key.obj) |obj| obj.destroy();
         key.obj = null;
     }
-    if (accept) wm.activate(s.windows.items[s.selected]);
+    if (s.client) |client| {
+        s.client = null;
+        if (accept) client.sendChoice(s.items.items[s.selected]);
+        client.closed = true;
+    } else if (accept) wm.activate(s.items.items[s.selected].window);
 }
 
-pub fn forgetWindow(s: *Switcher, window: *Window) void {
+pub fn forget(s: *Switcher, item: Item) void {
     if (!s.open) return;
-    wm.previews.forgetWindow(window);
-    const i = std.mem.indexOfScalar(*Window, s.windows.items, window) orelse return;
-    _ = s.windows.orderedRemove(i);
+    if (item == .output and item.output == s.output) return s.finish(false);
+    wm.previews.forget(item);
+    const i = for (s.items.items, 0..) |other, i| {
+        if (std.meta.eql(other, item)) break i;
+    } else return;
+    _ = s.items.orderedRemove(i);
     if (i < s.cards.items.len) _ = s.cards.orderedRemove(i);
-    if (s.windows.items.len == 0) return s.finish(false);
-    if (s.selected > i or s.selected == s.windows.items.len) s.selected -= 1;
+    if (s.items.items.len == 0) return s.finish(false);
+    if (s.selected > i or s.selected == s.items.items.len) s.selected -= 1;
 }
 
 pub fn modifiersChanged(s: *Switcher, held: cfg.Modifiers) void {
@@ -280,15 +340,16 @@ fn shrinkInto(w: i32, h: i32, max_w: i32, max_h: i32) Rect {
     };
 }
 
-/// Place the cards, which already have a size, in centred rows. Returns the size
-/// of the visible rows. `first_row` changes if the selected card is not in them.
-fn arrange(cards: []Rect, selected: usize, first_row: *i32, max_w: i32, max_h: i32) Rect {
+/// Place the cards, which already have a size, in centred rows. The card with the
+/// index `new_row` starts one. Returns the size of the visible rows. `first_row`
+/// changes if the selected card is not in them.
+fn arrange(cards: []Rect, new_row: usize, selected: usize, first_row: *i32, max_w: i32, max_h: i32) Rect {
     const row_height = cards[0].h + gap;
     var row: i32 = 0;
     var x: i32 = 0;
     var widest: i32 = 0;
-    for (cards) |*card| {
-        if (x > 0 and x + card.w > max_w) {
+    for (cards, 0..) |*card, i| {
+        if (x > 0 and (i == new_row or x + card.w > max_w)) {
             row += 1;
             x = 0;
         }
@@ -319,7 +380,6 @@ fn arrange(cards: []Rect, selected: usize, first_row: *i32, max_w: i32, max_h: i
 /// Must be called during a render sequence.
 pub fn render(s: *Switcher) !void {
     const surface = &(s.surface orelse return);
-    const output = wm.active_output orelse return;
     if (!s.shown) {
         if (surface.mapped) {
             surface.shell.syncNextCommit();
@@ -330,13 +390,16 @@ pub fn render(s: *Switcher) !void {
         return;
     }
 
+    const output = s.output orelse return;
     const config = &wm.config().switcher;
     const line = draw.lineHeight(config.font);
     const label_height = @max(icon_size, 2 * line);
     const max_w = output.usable.w - 2 * (margin + padding);
     s.cards.clearRetainingCapacity();
-    for (s.windows.items) |window| {
-        const w = @max(pictureSize(window.w, window.h).w, @divTrunc(config.preview_height * 3, 2)) + 2 * card_padding;
+    var outputs: usize = 0;
+    for (s.items.items) |item| {
+        if (item == .output) outputs += 1;
+        const w = @max(item.pictureWidth(), @divTrunc(config.preview_height * 3, 2)) + 2 * card_padding;
         try s.cards.append(wm.gpa, .{
             .w = @min(w, max_w),
             .h = config.preview_height + label_height + 3 * card_padding,
@@ -344,7 +407,7 @@ pub fn render(s: *Switcher) !void {
     }
     const heading_height = line + gap;
     const max_h = output.usable.h - 2 * (margin_bottom + padding) - heading_height;
-    s.list = arrange(s.cards.items, s.selected, &s.first_row, max_w, max_h);
+    s.list = arrange(s.cards.items, outputs, s.selected, &s.first_row, max_w, max_h);
     s.list.x = margin + padding;
     s.list.y = margin_top + padding + heading_height;
     for (s.cards.items) |*card| {
@@ -368,16 +431,16 @@ pub fn render(s: *Switcher) !void {
     canvas.roundRect(config.bg, panel, panel_radius);
     canvas.outline(config.selected_bg, 1, panel, panel_radius, 1);
     var buffer: [32]u8 = undefined;
-    const heading = switch (s.scope) {
+    const heading = if (s.client != null) "Choose what to share" else switch (s.scope) {
         .all => "All windows",
         .workspace => try std.fmt.bufPrint(&buffer, "Workspace {d}", .{wm.activeWorkspace().number}),
-        .app => (try wm.icons.get(s.windows.items[0].app_id orelse "")).name,
+        .app => (try wm.icons.get(s.items.items[0].window.app_id orelse "")).name,
     };
     canvas.text(heading, config.font, 1, config.dim, s.list.x + card_padding, panel.y + padding, s.list.w - 2 * card_padding, line);
-    for (s.windows.items, s.cards.items, 0..) |window, card, i| {
+    for (s.items.items, s.cards.items, 0..) |item, card, i| {
         if (!s.list.contains(card.x, card.y)) continue;
         if (i == s.selected) canvas.roundRect(config.selected_bg, card, card_radius);
-        try drawCard(canvas, window, card, label_height);
+        try drawCard(canvas, item, card, label_height);
     }
     // Clicks go through the shadow.
     const region = try wm.compositor.createRegion();
@@ -392,17 +455,38 @@ pub fn render(s: *Switcher) !void {
     surface.mapped = true;
 }
 
-fn drawCard(canvas: *draw.Canvas, window: *const Window, card: Rect, label_height: i32) !void {
+fn drawCard(canvas: *draw.Canvas, item: Item, card: Rect, label_height: i32) !void {
     const config = &wm.config().switcher;
-    const app = try wm.icons.get(window.app_id orelse "");
-    const opacity: f64 = if (window.minimized) 0.5 else 1;
+    const app = try wm.icons.get(switch (item) {
+        .window => |window| window.app_id orelse "",
+        .output => "video-display",
+    });
+    var details: std.ArrayList(u8) = .empty;
+    defer details.deinit(wm.gpa);
+    var title: []const u8 = "";
+    var minimized = false;
+    switch (item) {
+        .window => |window| {
+            title = window.title orelse "";
+            if (title.len == 0) title = app.name;
+            minimized = window.minimized;
+            try details.appendSlice(wm.gpa, app.name);
+            if (window.workspace.number != wm.activeWorkspace().number) try details.print(wm.gpa, " · Workspace {d}", .{window.workspace.number});
+            if (minimized) try details.appendSlice(wm.gpa, " · Minimized");
+        },
+        .output => |output| {
+            title = output.name orelse "";
+            try details.print(wm.gpa, "Screen · {d} × {d}", .{ output.rect.w, output.rect.h });
+        },
+    }
+    const opacity: f64 = if (minimized) 0.5 else 1;
     const area: Rect = .{
         .x = card.x + card_padding,
         .y = card.y + card_padding,
         .w = card.w - 2 * card_padding,
         .h = config.preview_height,
     };
-    if (window.picture) |picture| {
+    if (item.picture()) |picture| {
         const w = c.cairo_image_surface_get_width(picture);
         const h = c.cairo_image_surface_get_height(picture);
         const box = shrinkInto(w, h, area.w, area.h).centeredIn(area);
@@ -422,14 +506,7 @@ fn drawCard(canvas: *draw.Canvas, window: *const Window, card: Rect, label_heigh
         x += icon_size + 8;
     }
     const line = @divTrunc(label.h, 2);
-    const title = window.title orelse "";
-    canvas.text(if (title.len > 0) title else app.name, config.font, 1, if (window.minimized) config.dim else config.fg, x, label.y, label.right() - x, line);
-
-    var details: std.ArrayList(u8) = .empty;
-    defer details.deinit(wm.gpa);
-    try details.appendSlice(wm.gpa, app.name);
-    if (window.workspace.number != wm.activeWorkspace().number) try details.print(wm.gpa, " · Workspace {d}", .{window.workspace.number});
-    if (window.minimized) try details.appendSlice(wm.gpa, " · Minimized");
+    canvas.text(title, config.font, 1, if (minimized) config.dim else config.fg, x, label.y, label.right() - x, line);
     canvas.text(details.items, config.font, small, config.dim, x, label.y + line, label.right() - x, line);
 }
 
@@ -445,11 +522,20 @@ test "cards are in centred rows" {
     var cards: [3]Rect = @splat(.{ .w = 100, .h = 50 });
     var first_row: i32 = 0;
     // Exactly as wide as two cards.
-    const list = arrange(&cards, 0, &first_row, 200 + gap, 1000);
+    const list = arrange(&cards, 0, 0, &first_row, 200 + gap, 1000);
     try std.testing.expectEqual(Rect{ .w = 200 + gap, .h = 100 + gap }, list);
     try std.testing.expectEqual(Rect{ .x = 0, .y = 0, .w = 100, .h = 50 }, cards[0]);
     try std.testing.expectEqual(Rect{ .x = 100 + gap, .y = 0, .w = 100, .h = 50 }, cards[1]);
     try std.testing.expectEqual(Rect{ .x = (100 + gap) / 2, .y = 50 + gap, .w = 100, .h = 50 }, cards[2]);
+}
+
+test "windows start below the outputs" {
+    var cards: [3]Rect = @splat(.{ .w = 100, .h = 50 });
+    var first_row: i32 = 0;
+    const list = arrange(&cards, 1, 0, &first_row, 1000, 1000);
+    try std.testing.expectEqual(Rect{ .w = 200 + gap, .h = 100 + gap }, list);
+    try std.testing.expectEqual(Rect{ .x = (100 + gap) / 2, .y = 0, .w = 100, .h = 50 }, cards[0]);
+    try std.testing.expectEqual(Rect{ .x = 0, .y = 50 + gap, .w = 100, .h = 50 }, cards[1]);
 }
 
 test "rows scroll only as far as necessary" {
@@ -459,7 +545,7 @@ test "rows scroll only as far as necessary" {
     // One column with room for two rows. The selection goes down and up again.
     for ([_]usize{ 1, 2, 4, 3, 2, 0 }, [_]i32{ 0, 1, 3, 3, 2, 0 }) |selected, expected| {
         cards = @splat(size);
-        const list = arrange(&cards, selected, &first_row, 150, 100 + gap);
+        const list = arrange(&cards, 0, selected, &first_row, 150, 100 + gap);
         try std.testing.expectEqual(expected, first_row);
         try std.testing.expectEqual(100 + gap, list.h);
         for (cards, 0..) |card, i| {

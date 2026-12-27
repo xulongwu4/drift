@@ -2,13 +2,16 @@
 //!
 //! A client sends one line: "msg <action>" runs an action which is written like in
 //! the configuration, "watch <topic> <output>" prints a line whenever it changes,
-//! "windows" lists the windows and "activate <id>" switches to one of them.
+//! "windows" lists the windows and "activate <id>" switches to one of them. "pick"
+//! lets the user choose something to share, "pick outputs" and "pick windows" offer
+//! only one kind.
 const Ipc = @This();
 
 const std = @import("std");
 const linux = std.os.linux;
 
 const cfg = @import("config.zig");
+const Switcher = @import("Switcher.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
@@ -24,6 +27,15 @@ pub const Client = struct {
     output: []const u8 = "",
     last: u64 = 0,
     closed: bool = false,
+
+    /// The form which xdg-desktop-portal-wlr expects. Nothing is sent if the user cancels.
+    pub fn sendChoice(client: *Client, item: Switcher.Item) void {
+        var buf: [256]u8 = undefined;
+        reply(client, switch (item) {
+            .output => |output| std.fmt.bufPrint(&buf, "Monitor: {s}\n", .{output.name.?}),
+            .window => |window| std.fmt.bufPrint(&buf, "Window: {s}\n", .{window.identifier.?}),
+        } catch return);
+    }
 };
 
 fd: i32 = -1,
@@ -85,6 +97,10 @@ pub fn prune(ipc: *Ipc) void {
             i += 1;
             continue;
         }
+        if (wm.switcher.client == client) {
+            wm.switcher.finish(false);
+            wm.markDirty();
+        }
         _ = linux.close(client.fd);
         wm.gpa.destroy(client);
         _ = ipc.clients.swapRemove(i);
@@ -102,6 +118,10 @@ fn handleLine(client: *Client, line: []const u8) void {
         };
         client.output = words.next() orelse "";
         return publishTo(client);
+    }
+    if (std.mem.eql(u8, command, "pick")) {
+        const kind = words.rest();
+        return wm.switcher.pick(client, !std.mem.eql(u8, kind, "windows"), !std.mem.eql(u8, kind, "outputs"));
     }
     if (std.mem.eql(u8, command, "msg")) {
         runMessage(client, words.rest());

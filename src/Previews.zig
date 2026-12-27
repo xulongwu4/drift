@@ -1,5 +1,5 @@
-//! Small pictures of the windows, taken while the switcher is open. The last
-//! picture stays with the window, so that it can be shown at once next time.
+//! Small pictures of windows and outputs, taken while the switcher is open. The
+//! last picture stays with the window, so that it can be shown at once next time.
 const Previews = @This();
 
 const std = @import("std");
@@ -9,6 +9,7 @@ const wl = wayland.client.wl;
 const ext = wayland.client.ext;
 
 const draw = @import("draw.zig");
+const Output = @import("Output.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
 const Wm = @import("Wm.zig");
@@ -16,7 +17,8 @@ const wm = &@import("main.zig").wm;
 
 const log = std.log.scoped(.previews);
 
-sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
+window_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
+output_sources: ?*ext.OutputImageCaptureSourceManagerV1 = null,
 copier: ?*ext.ImageCopyCaptureManagerV1 = null,
 toplevels: std.ArrayList(*Toplevel) = .empty,
 captures: std.ArrayList(*Capture) = .empty,
@@ -48,10 +50,12 @@ const Toplevel = struct {
 pub fn init(
     p: *Previews,
     list: ?*ext.ForeignToplevelListV1,
-    sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1,
+    window_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1,
+    output_sources: ?*ext.OutputImageCaptureSourceManagerV1,
     copier: ?*ext.ImageCopyCaptureManagerV1,
 ) void {
-    p.sources = sources;
+    p.window_sources = window_sources;
+    p.output_sources = output_sources;
     p.copier = copier;
     if (list) |obj| obj.setListener(*Previews, handleList, p);
 }
@@ -68,9 +72,9 @@ fn handleList(_: *ext.ForeignToplevelListV1, event: ext.ForeignToplevelListV1.Ev
     }
 }
 
-pub fn start(p: *Previews, windows: []const *Window) void {
-    for (windows) |window| {
-        const capture = p.open(window) catch |err| {
+pub fn start(p: *Previews, items: []const Switcher.Item) void {
+    for (items) |item| {
+        const capture = p.open(item) catch |err| {
             log.err("no preview: {t}", .{err});
             continue;
         } orelse continue;
@@ -78,31 +82,46 @@ pub fn start(p: *Previews, windows: []const *Window) void {
     }
 }
 
-fn open(p: *Previews, window: *Window) !?*Capture {
-    const sources = p.sources orelse return null;
+fn open(p: *Previews, item: Switcher.Item) !?*Capture {
     const copier = p.copier orelse return null;
-    const identifier = window.identifier orelse return null;
-    const toplevel = for (p.toplevels.items) |toplevel| {
-        if (std.mem.eql(u8, toplevel.identifier orelse continue, identifier)) break toplevel;
-    } else return null;
-
-    const source = try sources.createSource(toplevel.obj);
+    const source = switch (item) {
+        .window => |window| try p.windowSource(window),
+        .output => |output| try p.outputSource(output),
+    } orelse return null;
     defer source.destroy();
     const new = try wm.gpa.create(Capture);
     errdefer wm.gpa.destroy(new);
-    new.* = .{ .window = window, .session = try copier.createSession(source, .{}) };
+    new.* = .{ .item = item, .session = try copier.createSession(source, .{}) };
     new.session.setListener(*Capture, Capture.handleSession, new);
     return new;
 }
 
-/// Ask for new pictures. They only arrive when a window has changed.
-pub fn refresh(p: *Previews) void {
-    for (p.captures.items) |item| item.request() catch |err| log.err("no preview: {t}", .{err});
+fn windowSource(p: *Previews, window: *const Window) !?*ext.ImageCaptureSourceV1 {
+    const sources = p.window_sources orelse return null;
+    const identifier = window.identifier orelse return null;
+    for (p.toplevels.items) |toplevel| {
+        if (std.mem.eql(u8, toplevel.identifier orelse continue, identifier)) return try sources.createSource(toplevel.obj);
+    }
+    return null;
 }
 
-pub fn forgetWindow(p: *Previews, window: *Window) void {
-    for (p.captures.items, 0..) |item, i| if (item.window == window) {
-        item.destroy();
+fn outputSource(p: *Previews, output: *const Output) !?*ext.ImageCaptureSourceV1 {
+    const sources = p.output_sources orelse return null;
+    return try sources.createSource(output.wl_output orelse return null);
+}
+
+/// Ask for new pictures. They only arrive when a window has changed.
+pub fn refresh(p: *Previews) void {
+    for (p.captures.items) |capture| {
+        // By now, a picture of an output would show the picker.
+        if (capture.item == .output and capture.taken) continue;
+        capture.request() catch |err| log.err("no preview: {t}", .{err});
+    }
+}
+
+pub fn forget(p: *Previews, item: Switcher.Item) void {
+    for (p.captures.items, 0..) |capture, i| if (std.meta.eql(capture.item, item)) {
+        capture.destroy();
         _ = p.captures.swapRemove(i);
         return;
     };
@@ -128,7 +147,7 @@ fn byteOrder(format: wl.Shm.Format) ?draw.Order {
 }
 
 const Capture = struct {
-    window: *Window,
+    item: Switcher.Item,
     session: *ext.ImageCopyCaptureSessionV1,
     frame: ?*ext.ImageCopyCaptureFrameV1 = null,
     w: i32 = 0,
@@ -136,6 +155,10 @@ const Capture = struct {
     /// Null if pictures are not possible yet, or not anymore.
     format: ?wl.Shm.Format = null,
     buffer: ?Buffer = null,
+    /// How the output is turned, its pictures are not.
+    transform: wl.Output.Transform = .normal,
+    /// There was a picture since the switcher was opened.
+    taken: bool = false,
 
     const Buffer = struct { obj: *wl.Buffer, shared: draw.Shared, w: i32, h: i32 };
 
@@ -191,6 +214,10 @@ const Capture = struct {
 
     fn handleFrame(frame: *ext.ImageCopyCaptureFrameV1, event: ext.ImageCopyCaptureFrameV1.Event, self: *Capture) void {
         switch (event) {
+            .transform => |args| {
+                self.transform = args.transform;
+                return;
+            },
             .ready => self.keep() catch |err| log.err("no preview: {t}", .{err}),
             // The next refresh tries again, for example with the new size.
             .failed => {},
@@ -202,11 +229,19 @@ const Capture = struct {
 
     fn keep(self: *Capture) !void {
         const buffer = self.buffer.?;
-        const box = Switcher.pictureSize(buffer.w, buffer.h);
+        const sideways = draw.isSideways(self.transform);
+        const box = if (sideways) Switcher.pictureSize(buffer.h, buffer.w) else Switcher.pictureSize(buffer.w, buffer.h);
+        const w, const h = if (sideways) .{ box.h, box.w } else .{ box.w, box.h };
         const order = byteOrder(self.format orelse return).?;
-        const picture = try draw.shrink(wm.gpa, buffer.shared.memory, buffer.w, buffer.h, box.w, box.h, order);
-        if (self.window.picture) |old| c.cairo_surface_destroy(old);
-        self.window.picture = picture;
+        const small = try draw.shrink(wm.gpa, buffer.shared.memory, buffer.w, buffer.h, w, h, order);
+        defer c.cairo_surface_destroy(small);
+        const picture = try draw.upright(small, self.transform);
+        const place = switch (self.item) {
+            inline else => |owner| &owner.picture,
+        };
+        if (place.*) |old| c.cairo_surface_destroy(old);
+        place.* = picture;
+        self.taken = true;
         if (wm.switcher.shown) wm.markDirty();
     }
 };

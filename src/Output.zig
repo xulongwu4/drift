@@ -2,6 +2,7 @@
 const Output = @This();
 
 const std = @import("std");
+const c = @import("c");
 const wl = @import("wayland").client.wl;
 const river = @import("wayland").client.river;
 
@@ -21,6 +22,8 @@ parts: [workspace_count]Wm.Workspace = undefined,
 rect: Rect = .{},
 /// The part of the output which is not covered by bars.
 usable: Rect = .{},
+/// A small picture of the content for the picker, from the last time it was open.
+picture: ?*c.cairo_surface_t = null,
 
 pub fn create(obj: *river.OutputV1) !*Output {
     const output = try wm.gpa.create(Output);
@@ -41,6 +44,7 @@ pub fn destroy(output: *Output) void {
     output.obj.destroy();
     if (output.wl_output) |wl_output| wl_output.release();
     if (output.name) |name| wm.gpa.free(name);
+    if (output.picture) |picture| c.cairo_surface_destroy(picture);
     wm.gpa.destroy(output);
 }
 
