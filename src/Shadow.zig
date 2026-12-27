@@ -1,7 +1,8 @@
 //! The shadow around a window. Twelve surfaces lie around the frame, so that
 //! nothing is drawn behind a translucent window. They show parts of an image
 //! which all windows share: the corners as they are, and the edges stretched to
-//! the size of the window.
+//! the size of the window. The titlebar draws what is visible of the shadow in
+//! its round corners.
 //!
 //! The layers and their strength follow Cutefish: cutefish-compositor,
 //! src/decoration/decoration_theme.h, Copyright 2026 Reion Wong, BSD-3-Clause.
@@ -25,7 +26,7 @@ const part_count = 12;
 pieces: [part_count]Piece,
 drawn: ?Drawn = null,
 
-const Drawn = struct { frame: Rect, level: Level, generation: u32 };
+const Drawn = struct { frame: Rect, radius: i32, level: Level, generation: u32 };
 
 const Piece = struct {
     surface: *wl.Surface,
@@ -66,9 +67,10 @@ pub fn destroy(s: *Shadow) void {
 
 /// Must be called during a render sequence, after the window has its size.
 pub fn render(s: *Shadow, window: *const Window) !void {
-    const shape: Shape = .{ .size = wm.config().shadow.size };
+    const shape: Shape = .{ .size = wm.config().shadow.size, .radius = window.cornerRadius() };
     const want: ?Drawn = if (shape.size == 0 or window.fullscreen or window.placement == .maximized) null else .{
         .frame = window.frame().outer(.{ .w = window.w, .h = window.h }),
+        .radius = shape.radius,
         .level = if (window.isActive()) .active else .inactive,
         .generation = wm.generation,
     };
@@ -78,7 +80,7 @@ pub fn render(s: *Shadow, window: *const Window) !void {
         s.drawn = null;
         return;
     };
-    const buffers = try wm.shadow_images.get(new.level);
+    const buffers = try wm.shadow_images.get(new.level, new.radius);
     for (s.pieces, buffers, shape.imageParts(), shape.parts(new.frame.w, new.frame.h)) |piece, buffer, whole, part| {
         if (part.dst.w == 0 or part.dst.h == 0) {
             piece.hide();
@@ -100,33 +102,44 @@ pub fn render(s: *Shadow, window: *const Window) !void {
     s.drawn = new;
 }
 
+/// Fill the top corners of a titlebar, which is then drawn above that.
+pub fn drawCorners(canvas: *draw.Canvas, radius: i32, active: bool) void {
+    const shape: Shape = .{ .size = wm.config().shadow.size, .radius = radius };
+    if (shape.size == 0) return;
+    const pixels = std.mem.bytesAsSlice(u32, canvas.memory);
+    var y: i32 = 0;
+    while (y < @min(radius, canvas.h)) : (y += 1) {
+        var x: i32 = 0;
+        while (x < @min(radius, canvas.w)) : (x += 1) {
+            const color = shape.pixel(if (active) .active else .inactive, x, y);
+            pixels[@intCast(y * canvas.w + x)] = color;
+            pixels[@intCast(y * canvas.w + canvas.w - 1 - x)] = color;
+        }
+    }
+}
+
 /// The images for all windows, made when they are needed first.
 pub const Images = struct {
-    buffers: std.EnumArray(Level, ?[part_count]*wl.Buffer) = .initFill(null),
+    /// For square and for round corners.
+    buffers: [2]std.EnumArray(Level, ?[part_count]*wl.Buffer) = @splat(.initFill(null)),
     generation: u32 = 0,
 
-    fn get(images: *Images, level: Level) ![part_count]*wl.Buffer {
+    /// All round corners have the same radius.
+    fn get(images: *Images, level: Level, radius: i32) ![part_count]*wl.Buffer {
         if (images.generation != wm.generation) {
-            for (&images.buffers.values) |*slot| {
+            for (&images.buffers) |*levels| for (&levels.values) |*slot| {
                 if (slot.*) |buffers| for (buffers) |buffer| buffer.destroy();
                 slot.* = null;
-            }
+            };
             images.generation = wm.generation;
         }
-        const slot = images.buffers.getPtr(level);
-        if (slot.* == null) {
-            const config = &wm.config().shadow;
-            slot.* = try drawImage(.{ .size = config.size }, switch (level) {
-                .active => config.active,
-                .inactive => config.inactive,
-            });
-        }
+        const slot = images.buffers[@intFromBool(radius > 0)].getPtr(level);
+        if (slot.* == null) slot.* = try drawImage(.{ .size = wm.config().shadow.size, .radius = radius }, level);
         return slot.*.?;
     }
 };
-
 /// Every buffer is a view of one part of the same image.
-fn drawImage(shape: Shape, strength: f64) ![part_count]*wl.Buffer {
+fn drawImage(shape: Shape, level: Level) ![part_count]*wl.Buffer {
     const image_size = shape.frame() + 2 * shape.reach();
     const stride = image_size * 4;
     // One more row, because the last row of a view ends after the row of the image.
@@ -144,9 +157,7 @@ fn drawImage(shape: Shape, strength: f64) ![part_count]*wl.Buffer {
         while (y < part.src.h) : (y += 1) {
             var x: i32 = 0;
             while (x < part.src.w) : (x += 1) {
-                const opacity = shape.opacity(strength, shape.frame(), shape.frame(), part.src.x + x, part.src.y + y);
-                const alpha: u32 = @intFromFloat(@round(opacity * 255));
-                pixels[@intCast((top + y) * image_size + left + x)] = alpha << 24;
+                pixels[@intCast((top + y) * image_size + left + x)] = shape.pixel(level, part.src.x + x, part.src.y + y);
             }
         }
         buffer.* = try pool.createBuffer(top * stride + left * 4, part.src.w, part.src.h, stride, .argb8888);
@@ -158,10 +169,10 @@ fn drawImage(shape: Shape, strength: f64) ![part_count]*wl.Buffer {
 /// the frame of the window.
 const Part = struct { src: Rect, dst: Rect };
 
-/// The sizes which follow from the blur.
+/// The sizes which follow from the blur and the radius of the top corners.
 const Shape = struct {
     size: i32,
-
+    radius: i32 = 0,
     fn offset(s: Shape) i32 {
         return @divTrunc(s.size * 7 + 6, 12);
     }
@@ -181,7 +192,7 @@ const Shape = struct {
 
     /// Distance from a corner along the frame after which the shadow is even.
     fn corner(s: Shape) i32 {
-        return s.bottom();
+        return s.bottom() + s.radius;
     }
 
     /// Width and height of the frame in the image.
@@ -220,6 +231,16 @@ const Shape = struct {
         };
     }
 
+    /// Color of a pixel in the image, relative to the frame.
+    fn pixel(s: Shape, level: Level, x: i32, y: i32) u32 {
+        const strength = switch (level) {
+            .active => wm.config().shadow.active,
+            .inactive => wm.config().shadow.inactive,
+        };
+        const alpha: u32 = @intFromFloat(@round(s.opacity(strength, s.frame(), s.frame(), x, y) * 255));
+        return alpha << 24;
+    }
+
     /// Opacity of the shadow of a frame at a pixel, relative to the frame.
     fn opacity(s: Shape, strength: f64, w: i32, h: i32, x: i32, y: i32) f64 {
         const size: f64 = @floatFromInt(s.size);
@@ -234,7 +255,7 @@ const Shape = struct {
         var light: f64 = 1;
         for (layers) |layer| {
             const sigma, const down, const alpha = layer;
-            light *= 1 - @min(1, alpha * strength) * blurred(px, w, sigma) * blurred(py - down, h, sigma);
+            light *= 1 - @min(1, alpha * strength) * blurredBox(px, py - down, w, h, s.radius, sigma);
         }
         return 1 - light;
     }
@@ -254,14 +275,31 @@ const Span = struct {
     }
 };
 
-/// Value of a gaussian blurred line from 0 to `length`.
-fn blurred(at: f64, length: i32, sigma: f64) f64 {
+/// Value of a gaussian blurred box with round corners at the top.
+fn blurredBox(x: f64, y: f64, width: i32, height: i32, radius: i32, sigma: f64) f64 {
+    const w: f64 = @floatFromInt(width);
+    const r: f64 = @floatFromInt(radius);
+    var value = blurred(x, 0, w, sigma) * blurred(y, 0, @floatFromInt(height), sigma);
+    // Take away what is missing in the corners, row by row.
+    if (y > r + 4 * sigma) return value;
+    var row: f64 = 0;
+    while (row < r) : (row += 1) {
+        const up = r - row - 0.5;
+        const missing = r - @sqrt(r * r - up * up);
+        value -= blurred(y, row, row + 1, sigma) *
+            (blurred(x, 0, missing, sigma) + blurred(x, w - missing, w, sigma));
+    }
+    return value;
+}
+
+/// Value of a gaussian blurred line.
+fn blurred(at: f64, from: f64, to: f64, sigma: f64) f64 {
     const scale = 1 / (sigma * std.math.sqrt2);
-    return (c.erf(at * scale) - c.erf((at - @as(f64, @floatFromInt(length))) * scale)) / 2;
+    return (c.erf((at - from) * scale) - c.erf((at - to) * scale)) / 2;
 }
 
 test "the parts surround the frame without gaps or overlaps" {
-    const shape: Shape = .{ .size = 24 };
+    const shape: Shape = .{ .size = 24, .radius = 10 };
     const r = shape.reach();
     for ([_][2]i32{ .{ 400, 300 }, .{ 177, 177 }, .{ 176, 100 }, .{ 61, 40 }, .{ 1, 1 } }) |size| {
         const w, const h = size;
@@ -288,20 +326,42 @@ test "the parts surround the frame without gaps or overlaps" {
 }
 
 test "stretched parts look like the shadow of the whole frame" {
-    const shape: Shape = .{ .size = 24 };
-    for (shape.parts(400, 300)) |part| {
-        var y = part.dst.y;
-        while (y < part.dst.bottom()) : (y += 1) {
-            var x = part.dst.x;
-            while (x < part.dst.right()) : (x += 1) {
-                const from_x = if (part.src.w == part.dst.w) part.src.x + x - part.dst.x else part.src.x;
-                const from_y = if (part.src.h == part.dst.h) part.src.y + y - part.dst.y else part.src.y;
-                const expected = shape.opacity(1, 400, 300, x, y);
-                const found = shape.opacity(1, shape.frame(), shape.frame(), from_x, from_y);
-                try std.testing.expectApproxEqAbs(expected, found, 0.5 / 255.0);
+    for ([_]Shape{ .{ .size = 24 }, .{ .size = 24, .radius = 10 }, .{ .size = 2, .radius = 28 } }) |shape| {
+        for (shape.parts(400, 300)) |part| {
+            var y = part.dst.y;
+            while (y < part.dst.bottom()) : (y += 1) {
+                var x = part.dst.x;
+                while (x < part.dst.right()) : (x += 1) {
+                    const from_x = if (part.src.w == part.dst.w) part.src.x + x - part.dst.x else part.src.x;
+                    const from_y = if (part.src.h == part.dst.h) part.src.y + y - part.dst.y else part.src.y;
+                    const expected = shape.opacity(1, 400, 300, x, y);
+                    const found = shape.opacity(1, shape.frame(), shape.frame(), from_x, from_y);
+                    try std.testing.expectApproxEqAbs(expected, found, 0.5 / 255.0);
+                }
             }
         }
     }
+}
+
+test "the blur of a rounded box matches a blur which is summed up" {
+    const w = 60;
+    const h = 50;
+    const radius = 10;
+    for ([_]f64{ 1.5, 9 }) |sigma| for ([_][2]f64{ .{ 0.5, 0.5 }, .{ 59.5, 0.5 }, .{ 3.5, 2.5 }, .{ -4.5, 1.5 }, .{ 30.5, -2.5 }, .{ 0.5, 49.5 } }) |at| {
+        // Four samples per pixel in each direction.
+        var sum: f64 = 0;
+        for (0..4 * h) |j| for (0..4 * w) |i| {
+            const x = (@as(f64, @floatFromInt(i)) + 0.5) / 4;
+            const y = (@as(f64, @floatFromInt(j)) + 0.5) / 4;
+            const dx = @max(radius - x, x - (w - radius), 0);
+            const dy = @max(radius - y, 0);
+            if (dx * dx + dy * dy > radius * radius) continue;
+            const distance = (x - at[0]) * (x - at[0]) + (y - at[1]) * (y - at[1]);
+            sum += @exp(-distance / (2 * sigma * sigma));
+        };
+        const expected = sum / 16 / (2 * std.math.pi * sigma * sigma);
+        try std.testing.expectApproxEqAbs(expected, blurredBox(at[0], at[1], w, h, radius, sigma), 0.005);
+    };
 }
 
 test "the shadow is strongest below the frame and ends where the parts end" {

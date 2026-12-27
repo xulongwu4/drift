@@ -117,9 +117,15 @@ fn renderBar(d: *Decoration) !void {
     const bg = if (focused) config.active_bg else config.inactive_bg;
     const fg = if (focused) config.active_fg else config.inactive_fg;
     const canvas = try d.swapchain.next(wm.shm, want.w, frame.title + b);
+    const radius = window.cornerRadius();
+    canvas.clear();
+    Shadow.drawCorners(canvas, radius, focused);
+    canvas.clip(0, 0, canvas.w, canvas.h, radius);
     canvas.fill(wm.borderColor(focused));
-    canvas.rect(bg, b, b, window.w, frame.title);
-
+    canvas.unclip();
+    canvas.clip(b, b, window.w, frame.title, radius - b);
+    defer canvas.unclip();
+    canvas.fill(bg);
     const buttons_w = 3 * frame.title;
     canvas.text(window.title orelse window.app_id orelse "", config.font, fg, b + 10, b, window.w - buttons_w - 20, frame.title);
     for (std.enums.values(Button)) |button| {
