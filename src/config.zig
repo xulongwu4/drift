@@ -75,13 +75,13 @@ pub const Config = struct {
     pub const Switcher = struct {
         /// Largest height of the pictures of the windows, 40-600.
         preview_height: i32 = 160,
-        font: [:0]const u8 = "Sans 10",
+        font: [:0]const u8 = "Sans 11",
         icon_theme: []const u8 = "hicolor",
-        bg: u32 = 0x2b313c,
+        bg: u32 = 0x2e3440,
         fg: u32 = 0xd8dee9,
         dim: u32 = 0x8e95a4,
         selected_bg: u32 = 0x3b4252,
-        /// The frame of the selected window, also the active workspace in waybar.
+        /// The active workspace in waybar.
         accent: u32 = 0x88c0d0,
     };
 
@@ -191,8 +191,10 @@ pub const Action = union(enum) {
     quit,
 
     pub const SwitcherAction = struct {
+        pub const Scope = enum { all, workspace, app };
+
         step: enum { next, prev } = .next,
-        scope: enum { all, workspace, app } = .all,
+        scope: Scope = .all,
     };
 };
 

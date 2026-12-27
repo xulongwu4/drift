@@ -87,11 +87,43 @@ pub const Canvas = struct {
     }
 
     /// A line of this width along the inside of the edge.
-    pub fn outline(canvas: *Canvas, color: u32, box: Rect, radius: f64, width: f64) void {
+    pub fn outline(canvas: *Canvas, color: u32, opacity: f64, box: Rect, radius: f64, width: f64) void {
         roundPath(canvas.cr, box, radius, width / 2);
-        setColor(canvas.cr, color);
+        setColorAlpha(canvas.cr, color, opacity);
         c.cairo_set_line_width(canvas.cr, width);
         c.cairo_stroke(canvas.cr);
+    }
+
+    /// The shadow of a box with round corners. The middle stays empty, because
+    /// the box itself is drawn over it.
+    pub fn shadow(canvas: *Canvas, box: Rect, radius: i32, sigma: i32, opacity: f64) void {
+        const reach = shadowReach(sigma);
+        const xs = [_]i32{ box.x - reach, box.x + radius, box.right() - radius, box.right() + reach };
+        const ys = [_]i32{ box.y - reach, box.y + radius, box.bottom() - radius, box.bottom() + reach };
+        const length: f64 = @floatFromInt(radius + reach);
+        for (0..3) |row| for (0..3) |column| {
+            if (row == 1 and column == 1) continue;
+            // The shadow fades from here to the outside.
+            const x: f64 = @floatFromInt(xs[@max(1, column)]);
+            const y: f64 = @floatFromInt(ys[@max(1, row)]);
+            const right = @as(f64, @floatFromInt(column)) - 1;
+            const down = @as(f64, @floatFromInt(row)) - 1;
+            const pattern = (if (row != 1 and column != 1)
+                c.cairo_pattern_create_radial(x, y, 0, x, y, length)
+            else
+                c.cairo_pattern_create_linear(x, y, x + right * length, y + down * length)) orelse return;
+            defer c.cairo_pattern_destroy(pattern);
+            const steps = 24;
+            for (0..steps + 1) |i| {
+                const part = @as(f64, @floatFromInt(i)) / steps;
+                const distance = part * length - @as(f64, @floatFromInt(radius));
+                const strength = (1 - c.erf(distance / (@as(f64, @floatFromInt(sigma)) * std.math.sqrt2))) / 2;
+                c.cairo_pattern_add_color_stop_rgba(pattern, part, 0, 0, 0, opacity * strength);
+            }
+            c.cairo_set_source(canvas.cr, pattern);
+            c.cairo_rectangle(canvas.cr, @floatFromInt(xs[column]), @floatFromInt(ys[row]), @floatFromInt(xs[column + 1] - xs[column]), @floatFromInt(ys[row + 1] - ys[row]));
+            c.cairo_fill(canvas.cr);
+        };
     }
 
     /// Scale an image to the box.
@@ -112,17 +144,19 @@ pub const Canvas = struct {
     }
 
     /// Draw one line of text, vertically centered and shortened to the width.
-    pub fn text(canvas: *Canvas, string: []const u8, font: [:0]const u8, color: u32, x: i32, y: i32, w: i32, h: i32) void {
-        canvas.textAt(null, string, font, color, x, y, w, h);
+    pub fn text(canvas: *Canvas, string: []const u8, font: [:0]const u8, scale: f64, color: u32, x: i32, y: i32, w: i32, h: i32) void {
+        canvas.textAt(null, string, font, scale, color, x, y, w, h);
     }
 
     /// Text in the given box, around the position `center` if there is one.
-    pub fn textAt(canvas: *Canvas, center: ?i32, string: []const u8, font: [:0]const u8, color: u32, x: i32, y: i32, w: i32, h: i32) void {
+    pub fn textAt(canvas: *Canvas, center: ?i32, string: []const u8, font: [:0]const u8, scale: f64, color: u32, x: i32, y: i32, w: i32, h: i32) void {
         if (w <= 0) return;
         const layout = c.pango_cairo_create_layout(canvas.cr) orelse return;
         defer c.g_object_unref(layout);
         const description = c.pango_font_description_from_string(font.ptr);
         defer c.pango_font_description_free(description);
+        const size: f64 = @floatFromInt(c.pango_font_description_get_size(description));
+        c.pango_font_description_set_size(description, @intFromFloat(@round(size * scale)));
         c.pango_layout_set_font_description(layout, description);
         c.pango_layout_set_single_paragraph_mode(layout, 1);
         c.pango_layout_set_ellipsize(layout, c.PANGO_ELLIPSIZE_END);
@@ -144,6 +178,11 @@ pub const Canvas = struct {
         surface.commit();
     }
 };
+
+/// Distance from a box at which its shadow is not visible any more.
+pub fn shadowReach(sigma: i32) i32 {
+    return @divTrunc(sigma * 5 + 1, 2);
+}
 
 fn roundPath(cr: *c.cairo_t, box: Rect, radius: f64, inset: f64) void {
     const left = @as(f64, @floatFromInt(box.x)) + inset;

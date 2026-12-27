@@ -122,7 +122,7 @@ fn renderBar(d: *Decoration) !void {
 
     const layout = &wm.button_layout;
     const space = layout.title(window.w);
-    canvas.textAt(b + @divTrunc(window.w, 2), window.title orelse window.app_id orelse "", config.font, fg, b + space.start, b, space.end - space.start, frame.title);
+    canvas.textAt(b + @divTrunc(window.w, 2), window.title orelse window.app_id orelse "", config.font, 1, fg, b + space.start, b, space.end - space.start, frame.title);
     for (layout.shown(), 0..) |button, i| {
         const hovered = d.hover == button;
         const x: f64 = @floatFromInt(b + layout.center(window.w, i));
