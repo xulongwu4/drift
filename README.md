@@ -39,6 +39,8 @@ environment and autostart.
 | `zig-wm check` | Check the configuration |
 | `zig-wm msg <action>` | Run an action, for example `zig-wm msg '.{ .workspace = 2 }'` |
 | `zig-wm watch <workspaces\|title\|mode>` | Print JSON lines for waybar |
+| `zig-wm windows` | List the windows as JSON, the most recently used one first |
+| `zig-wm activate <id>` | Switch to a window from that list |
 
 `--config <path>` selects another file. `--no-autostart` skips the autostart commands.
 

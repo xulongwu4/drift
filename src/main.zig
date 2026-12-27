@@ -21,6 +21,8 @@ const usage =
     \\       zig-wm [options] check            check the configuration
     \\       zig-wm msg <action>               run an action, for example: zig-wm msg .show_desktop
     \\       zig-wm watch <topic> [output]     print workspaces, title or mode for waybar
+    \\       zig-wm windows                    list the windows as JSON
+    \\       zig-wm activate <id>              switch to a window from that list
     \\
     \\options:
     \\  --config <path>   default: $XDG_CONFIG_HOME/zig-wm/config.zon
@@ -46,6 +48,12 @@ pub fn main(init: std.process.Init) !void {
     const command = if (rest.len > 0) rest[0] else "";
     if (std.mem.eql(u8, command, "msg") or std.mem.eql(u8, command, "watch")) {
         if (rest.len < 2) fail(usage, .{});
+        return talk(init, arena, rest);
+    }
+
+    if (std.mem.eql(u8, command, "windows")) return talk(init, arena, rest[0..1]);
+    if (std.mem.eql(u8, command, "activate")) {
+        if (rest.len != 2) fail(usage, .{});
         return talk(init, arena, rest);
     }
 
@@ -138,14 +146,15 @@ fn talk(init: std.process.Init, arena: std.mem.Allocator, words: []const [:0]con
     if (linux.errno(linux.connect(fd, &addr, @sizeOf(linux.sockaddr.un))) != .SUCCESS) fail("zig-wm is not running\n", .{});
     const text = line.written();
     _ = linux.sendto(fd, text.ptr, text.len, linux.MSG.NOSIGNAL, null, 0);
-    var failed = false;
+    var failed: ?bool = null;
     while (true) {
         const n = try posix.read(fd, &buf);
         if (n == 0) break;
-        if (std.mem.startsWith(u8, buf[0..n], "error")) failed = true;
+        // Only the first piece, a long answer may have a window title at the start of a later one.
+        if (failed == null) failed = std.mem.startsWith(u8, buf[0..n], "error");
         _ = linux.write(1, &buf, n);
     }
-    if (failed) std.process.exit(1);
+    if (failed orelse false) std.process.exit(1);
 }
 
 const Globals = struct {

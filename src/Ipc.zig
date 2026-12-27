@@ -1,13 +1,15 @@
 //! A socket for bars and scripts.
 //!
 //! A client sends one line: "msg <action>" runs an action which is written like in
-//! the configuration, "watch <topic> <output>" prints a line whenever it changes.
+//! the configuration, "watch <topic> <output>" prints a line whenever it changes,
+//! "windows" lists the windows and "activate <id>" switches to one of them.
 const Ipc = @This();
 
 const std = @import("std");
 const linux = std.os.linux;
 
 const cfg = @import("config.zig");
+const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
 const log = std.log.scoped(.ipc);
@@ -103,6 +105,10 @@ fn handleLine(client: *Client, line: []const u8) void {
     }
     if (std.mem.eql(u8, command, "msg")) {
         runMessage(client, words.rest());
+    } else if (std.mem.eql(u8, command, "windows")) {
+        listWindows(client) catch Wm.oom();
+    } else if (std.mem.eql(u8, command, "activate")) {
+        activateWindow(client, words.rest());
     } else {
         reply(client, "error: unknown command\n");
     }
@@ -122,6 +128,38 @@ fn runMessage(client: *Client, source: []const u8) void {
     wm.run(action, .{});
     wm.markDirty();
     reply(client, "ok\n");
+}
+
+/// Send all windows as JSON, the most recently used one first.
+fn listWindows(client: *Client) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(wm.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Item = struct { id: []const u8, title: []const u8, app_id: []const u8, workspace: u8, minimized: bool, focused: bool };
+    var items: std.ArrayList(Item) = .empty;
+    for (wm.recent.items) |window| {
+        if (window.new) continue;
+        try items.append(arena, .{
+            .id = window.identifier orelse continue,
+            // Text from X11 is not always valid, and JSON must be.
+            .title = try std.fmt.allocPrint(arena, "{f}", .{std.unicode.fmtUtf8(window.title orelse "")}),
+            .app_id = try std.fmt.allocPrint(arena, "{f}", .{std.unicode.fmtUtf8(window.app_id orelse "")}),
+            .workspace = window.workspace.number,
+            .minimized = window.minimized,
+            .focused = window == wm.focused,
+        });
+    }
+    reply(client, try std.fmt.allocPrint(arena, "{f}\n", .{std.json.fmt(items.items, .{})}));
+}
+
+fn activateWindow(client: *Client, id: []const u8) void {
+    for (wm.recent.items) |window| {
+        if (window.new or !std.mem.eql(u8, window.identifier orelse continue, id)) continue;
+        wm.activate(window);
+        wm.markDirty();
+        return reply(client, "ok\n");
+    }
+    reply(client, "error: there is no such window\n");
 }
 
 fn reply(client: *Client, text: []const u8) void {

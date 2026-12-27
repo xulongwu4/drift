@@ -19,6 +19,8 @@ node: *river.NodeV1,
 workspace: *Wm.Workspace,
 
 app_id: ?[:0]const u8 = null,
+/// The name of the window in other protocols.
+identifier: ?[:0]const u8 = null,
 title: ?[:0]const u8 = null,
 parent: ?*Window = null,
 hint: river.WindowV1.DecorationHint = .no_preference,
@@ -82,6 +84,7 @@ pub fn destroy(window: *Window) void {
     if (window.decoration) |d| d.destroy();
     window.node.destroy();
     window.obj.destroy();
+    if (window.identifier) |s| wm.gpa.free(s);
     if (window.app_id) |s| wm.gpa.free(s);
     if (window.title) |s| wm.gpa.free(s);
     wm.gpa.destroy(window);
@@ -357,6 +360,7 @@ fn handleEvent(_: *river.WindowV1, event: river.WindowV1.Event, window: *Window)
         .closed => wm.removeWindow(window),
         .app_id => |args| replace(&window.app_id, args.app_id),
         .title => |args| replace(&window.title, args.title),
+        .identifier => |args| replace(&window.identifier, args.identifier),
         .parent => |args| window.parent = from(args.parent),
         .decoration_hint => |args| window.hint = args.hint,
         .dimensions_hint => |args| window.limits = .{
