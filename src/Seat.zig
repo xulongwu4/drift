@@ -27,6 +27,7 @@ pub const Target = union(enum) {
     titlebar: *Window,
     handle: *Window,
     switcher,
+    desktop,
 };
 
 const Binding = struct {
@@ -263,6 +264,11 @@ fn handleEvent(_: *river.SeatV1, event: river.SeatV1.Event, seat: *Seat) void {
             if (wm.switcher.open) wm.switcher.finish(false);
             if (window.visible()) wm.focusAndRaise(window);
         },
+        .shell_surface_interaction => |args| for (wm.outputs.items) |output| {
+            if (output.desktop.shell != args.shell_surface) continue;
+            if (wm.switcher.open) wm.switcher.finish(false);
+            wm.focusDesktop(output);
+        },
         .op_delta => |args| if (seat.op) |*op| {
             op.dx = args.dx;
             op.dy = args.dy;
@@ -304,7 +310,7 @@ pub fn forgetWindow(seat: *Seat, window: *Window) void {
         .titlebar, .handle => |w| if (w == window) {
             seat.target = null;
         },
-        .switcher => {},
+        .switcher, .desktop => {},
     };
     if (seat.op) |*op| if (op.window == window) {
         op.released = true;
@@ -543,6 +549,7 @@ fn updateHover(seat: *Seat, moved: bool) void {
             // The switcher may open below the pointer, that is not a choice.
             if (moved) wm.switcher.hover(seat.target_x, seat.target_y);
         },
+        .desktop => seat.setCursor(.default),
     }
 }
 
@@ -570,6 +577,7 @@ fn press(seat: *Seat, time: u32) void {
             wm.switcher.click(seat.target_x, seat.target_y);
             wm.markDirty();
         },
+        .desktop => {}, // see shell_surface_interaction
     }
 }
 

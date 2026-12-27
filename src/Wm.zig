@@ -201,6 +201,7 @@ fn manage(w: *Wm) void {
 }
 
 fn render(w: *Wm) void {
+    for (w.outputs.items) |output| output.desktop.render(output.usable);
     for (w.windows.items) |window| window.render();
     if (w.stack_dirty) {
         for (w.stack.items) |window| window.node.placeTop();
@@ -511,6 +512,14 @@ pub fn focus(w: *Wm, window: *Window) void {
 pub fn focusAndRaise(w: *Wm, window: *Window) void {
     w.focus(window);
     w.raise(window);
+}
+
+/// Follow a click on the empty part of an output.
+pub fn focusDesktop(w: *Wm, output: *Output) void {
+    w.active_output = output;
+    w.focus_dirty = true;
+    if (w.focused) |window| if (window.workspace.output == output) return;
+    w.refocus();
 }
 
 /// Focus the most recently used window of the active workspace.

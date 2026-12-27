@@ -7,12 +7,14 @@ const wl = @import("wayland").client.wl;
 const river = @import("wayland").client.river;
 
 const workspace_count = @import("config.zig").workspace_count;
+const Desktop = @import("Desktop.zig");
 const Rect = @import("geometry.zig").Rect;
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
 obj: *river.OutputV1,
 layer_shell: *river.LayerShellOutputV1,
+desktop: Desktop,
 wl_output: ?*wl.Output = null,
 /// For example "DP-1".
 name: ?[]const u8 = null,
@@ -28,7 +30,7 @@ picture: ?*c.cairo_surface_t = null,
 pub fn create(obj: *river.OutputV1) !*Output {
     const output = try wm.gpa.create(Output);
     errdefer wm.gpa.destroy(output);
-    output.* = .{ .obj = obj, .layer_shell = try wm.layer_shell.getOutput(obj) };
+    output.* = .{ .obj = obj, .layer_shell = try wm.layer_shell.getOutput(obj), .desktop = try .create() };
     output.initParts();
     obj.setListener(*Output, handleEvent, output);
     output.layer_shell.setListener(*Output, handleLayerShellEvent, output);
@@ -40,6 +42,7 @@ pub fn initParts(output: *Output) void {
 }
 
 pub fn destroy(output: *Output) void {
+    output.desktop.destroy();
     output.layer_shell.destroy();
     output.obj.destroy();
     if (output.wl_output) |wl_output| wl_output.release();
