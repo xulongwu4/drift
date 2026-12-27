@@ -5,6 +5,7 @@ const std = @import("std");
 const wl = @import("wayland").client.wl;
 const river = @import("wayland").client.river;
 
+const workspace_count = @import("config.zig").workspace_count;
 const Rect = @import("geometry.zig").Rect;
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
@@ -15,6 +16,8 @@ wl_output: ?*wl.Output = null,
 /// For example "DP-1".
 name: ?[]const u8 = null,
 workspace: ?*Wm.Workspace = null,
+/// The parts of the shared workspaces on this output.
+parts: [workspace_count]Wm.Workspace = undefined,
 rect: Rect = .{},
 /// The part of the output which is not covered by bars.
 usable: Rect = .{},
@@ -23,9 +26,14 @@ pub fn create(obj: *river.OutputV1) !*Output {
     const output = try wm.gpa.create(Output);
     errdefer wm.gpa.destroy(output);
     output.* = .{ .obj = obj, .layer_shell = try wm.layer_shell.getOutput(obj) };
+    output.initParts();
     obj.setListener(*Output, handleEvent, output);
     output.layer_shell.setListener(*Output, handleLayerShellEvent, output);
     return output;
+}
+
+pub fn initParts(output: *Output) void {
+    for (&output.parts, 1..) |*part, number| part.* = .{ .number = @intCast(number), .part_of = output };
 }
 
 pub fn destroy(output: *Output) void {

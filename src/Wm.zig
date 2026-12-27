@@ -28,8 +28,13 @@ const Window = @import("Window.zig");
 
 const log = std.log.scoped(.wm);
 
+/// With `.workspaces = .shared`, each output has its own part of all workspaces, and all
+/// outputs show the part with the same number.
 pub const Workspace = struct {
     number: u8,
+    /// The output which this is a part for, null if the workspace is not shared.
+    part_of: ?*Output = null,
+    /// The output which shows this now.
     output: ?*Output = null,
     /// The area which the window positions refer to.
     area: Rect = .{},
@@ -71,7 +76,10 @@ obj: *river.WindowManagerV1,
 xkb_bindings: *river.XkbBindingsV1,
 layer_shell: *river.LayerShellV1,
 
+/// If the workspaces are shared, these have the windows for which there is no output.
 workspaces: [cfg.workspace_count]Workspace,
+/// The workspace which the outputs show if they share it.
+shared_number: u8 = 1,
 outputs: std.ArrayList(*Output) = .empty,
 /// In the order of creation.
 windows: std.ArrayList(*Window) = .empty,
@@ -206,11 +214,111 @@ pub fn oom() noreturn {
 // Outputs and workspaces
 
 pub fn activeWorkspace(w: *Wm) *Workspace {
-    const output = w.active_output orelse return &w.workspaces[0];
-    return output.workspace orelse &w.workspaces[0];
+    const hidden = &w.workspaces[if (w.shared()) w.shared_number - 1 else 0];
+    const output = w.active_output orelse return hidden;
+    return output.workspace orelse hidden;
+}
+
+fn shared(w: *const Wm) bool {
+    return w.config().workspaces == .shared;
+}
+
+/// The workspace with this number, on the same output if the workspaces are shared.
+pub fn sibling(w: *Wm, ws: *Workspace, number: u8) *Workspace {
+    return if (ws.part_of) |output| &output.parts[number - 1] else &w.workspaces[number - 1];
+}
+
+/// Place of an output in the configuration.
+fn rank(w: *const Wm, output: *const Output) usize {
+    for (w.config().outputs, 0..) |*o, i| if (std.mem.eql(u8, o.name, output.name orelse "")) return i;
+    return std.math.maxInt(usize);
+}
+
+/// Show the shared workspace on new outputs, and bring back the windows which were there.
+fn assignShared(w: *Wm) void {
+    var changed = false;
+    for (w.outputs.items) |output| {
+        if (output.workspace != null or output.name == null or output.rect.w == 0) continue;
+        changed = true;
+        for (&output.parts) |*part| part.area = output.usable;
+        const ws = &output.parts[w.shared_number - 1];
+        ws.output = output;
+        output.workspace = ws;
+        const name = std.hash.Wyhash.hash(0, output.name.?);
+        for (w.windows.items) |window| {
+            const home = window.home orelse continue;
+            if (home.output != name) continue;
+            window.workspace = w.sibling(ws, window.workspace.number);
+            window.float = home.float;
+            window.float.x += ws.area.x;
+            window.float.y += ws.area.y;
+            window.home = null;
+        }
+        // Until something has the focus, the first output of the configuration is the active one.
+        const first = if (w.active_output) |active|
+            active.workspace == null or (w.focused == null and w.rank(output) < w.rank(active))
+        else
+            true;
+        if (first) w.active_output = output;
+    }
+    if (!changed) return;
+    const active = w.activeWorkspace();
+    if (active.part_of != null) for (w.windows.items) |window| {
+        if (window.workspace.part_of != null) continue;
+        const home = window.home;
+        relocate(window, w.sibling(active, window.workspace.number));
+        window.home = home;
+    };
+    if (w.focused == null) w.refocus();
+}
+
+/// Move the windows of an unplugged output to the active one.
+fn evacuate(w: *Wm, output: *Output) void {
+    const active = w.activeWorkspace();
+    for (w.windows.items) |window| {
+        const ws = window.workspace;
+        if (ws.part_of != output) continue;
+        var float = window.float;
+        float.x -= ws.area.x;
+        float.y -= ws.area.y;
+        const home: Window.Home = window.home orelse .{
+            .output = std.hash.Wyhash.hash(0, output.name orelse ""),
+            .float = float,
+        };
+        relocate(window, w.sibling(active, ws.number));
+        window.home = home;
+    }
+}
+
+/// Follow a change of `.workspaces` in the configuration.
+fn regroup(w: *Wm) void {
+    const active = w.activeWorkspace();
+    const number = active.number;
+    if (w.shared()) {
+        for (w.outputs.items) |output| for (&output.parts) |*part| {
+            part.area = output.usable;
+        };
+        for (w.windows.items) |window| {
+            const ws = window.workspace;
+            const output = ws.output orelse w.active_output orelse continue;
+            // The visible windows stay visible.
+            relocate(window, &output.parts[(if (ws.output != null) number else ws.number) - 1]);
+        }
+        w.shared_number = number;
+    } else {
+        for (&w.workspaces) |*ws| ws.area = active.area;
+        for (w.windows.items) |window| relocate(window, &w.workspaces[window.workspace.number - 1]);
+    }
+    for (w.outputs.items) |output| {
+        if (output.workspace) |ws| ws.output = null;
+        output.workspace = null;
+    }
+    for (&w.workspaces) |*ws| ws.home = null;
+    if (!w.shared()) if (w.active_output) |output| w.showWorkspace(&w.workspaces[number - 1], output);
 }
 
 fn assignWorkspaces(w: *Wm) void {
+    if (w.shared()) return w.assignShared();
     for (w.outputs.items) |output| {
         if (output.workspace != null or output.name == null or output.rect.w == 0) continue;
         const name = std.hash.Wyhash.hash(0, output.name.?);
@@ -256,6 +364,7 @@ pub fn removeOutput(w: *Wm, output: *Output) void {
     if (w.active_output == output) {
         w.active_output = if (w.outputs.items.len > 0) w.outputs.items[0] else null;
     }
+    w.evacuate(output);
     w.seat.forgetOutput(output);
     output.destroy();
 }
@@ -273,9 +382,29 @@ fn outputTowards(w: *Wm, dir: Direction) ?*Output {
     return w.outputs.items[geometry.nearest(from.rect, rects[0..n], dir) orelse return null];
 }
 
-/// Show a workspace on an output. If it is visible elsewhere, the two outputs swap.
+/// Show a workspace on all outputs.
+fn showShared(w: *Wm, number: u8) void {
+    w.shared_number = number;
+    for (w.outputs.items) |output| {
+        const previous = output.workspace orelse continue;
+        previous.output = null;
+        const ws = &output.parts[number - 1];
+        ws.output = output;
+        output.workspace = ws;
+        ws.setArea(output.usable);
+    }
+    w.refocus();
+    // Rather focus a window on another output than none.
+    if (w.focused == null) for (w.recent.items) |window| {
+        if (!window.new and window.visible()) return w.focusAndRaise(window);
+    };
+}
+
+/// Show a workspace on an output, or on all of them if the workspaces are shared.
+/// If it is visible elsewhere, the two outputs swap.
 fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
     w.active_output = output;
+    if (w.shared()) return w.showShared(ws.number);
     if (ws.output != output) {
         const previous = output.workspace;
         if (ws.output) |other| {
@@ -293,23 +422,29 @@ fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
 
 /// The next workspace number which is not visible on another output.
 fn neighbor(w: *Wm, step: i32) *Workspace {
-    const current: i32 = w.activeWorkspace().number - 1;
+    const active = w.activeWorkspace();
+    const current: i32 = active.number - 1;
     var i: i32 = 1;
     while (i < cfg.workspace_count) : (i += 1) {
-        const ws = &w.workspaces[@intCast(@mod(current + i * step, cfg.workspace_count))];
+        const ws = w.sibling(active, @intCast(@mod(current + i * step, cfg.workspace_count) + 1));
         if (ws.output == null) return ws;
     }
-    return w.activeWorkspace();
+    return active;
 }
 
-pub fn moveToWorkspace(w: *Wm, window: *Window, ws: *Workspace) void {
+fn relocate(window: *Window, ws: *Workspace) void {
     const old = window.workspace;
-    if (old == ws) return;
     if (ws.area.w == 0) ws.area = old.area;
+    if (ws.part_of != old.part_of) window.home = null;
     window.workspace = ws;
     window.float.x += ws.area.x - old.area.x;
     window.float.y += ws.area.y - old.area.y;
     if (window.positioned) window.fitFloat();
+}
+
+pub fn moveToWorkspace(w: *Wm, window: *Window, ws: *Workspace) void {
+    if (window.workspace == ws) return;
+    relocate(window, ws);
     w.raise(window);
     for (w.windows.items) |child| if (child.parent == window) w.moveToWorkspace(child, ws);
 }
@@ -396,7 +531,7 @@ pub fn activate(w: *Wm, window: *Window) void {
 fn restoreLast(w: *Wm) void {
     var last: ?*Window = null;
     for (w.windows.items) |window| {
-        if (!window.minimized or window.workspace != w.activeWorkspace()) continue;
+        if (!window.minimized or window.workspace.number != w.activeWorkspace().number) continue;
         if (last == null or window.minimize_serial > last.?.minimize_serial) last = window;
     }
     if (last) |window| w.activate(window);
@@ -406,13 +541,13 @@ fn showDesktop(w: *Wm) void {
     const ws = w.activeWorkspace();
     var hidden = false;
     for (w.windows.items) |window| {
-        if (window.workspace != ws or !window.visible()) continue;
+        if (window.workspace.number != ws.number or !window.visible()) continue;
         window.setMinimized(true);
         window.hidden_by_show_desktop = true;
         hidden = true;
     }
     if (!hidden) for (w.windows.items) |window| {
-        if (window.workspace == ws and window.hidden_by_show_desktop) window.setMinimized(false);
+        if (window.workspace.number == ws.number and window.hidden_by_show_desktop) window.setMinimized(false);
     };
     w.refocus();
 }
@@ -443,10 +578,10 @@ pub fn run(w: *Wm, action: cfg.Action, mods: cfg.Modifiers) void {
             w.active_output = output;
             w.refocus();
         },
-        .workspace => |n| if (w.active_output) |output| w.showWorkspace(&w.workspaces[n - 1], output),
+        .workspace => |n| if (w.active_output) |output| w.showWorkspace(w.sibling(w.activeWorkspace(), n), output),
         .workspace_next => if (w.active_output) |output| w.showWorkspace(w.neighbor(1), output),
         .workspace_prev => if (w.active_output) |output| w.showWorkspace(w.neighbor(-1), output),
-        .workspace_to_output => |dir| if (w.outputTowards(dir)) |output| w.showWorkspace(w.activeWorkspace(), output),
+        .workspace_to_output => |dir| if (!w.shared()) if (w.outputTowards(dir)) |output| w.showWorkspace(w.activeWorkspace(), output),
         .show_desktop => w.showDesktop(),
         .switcher => |s| w.switcher.step(s, mods),
         .mode => |name| w.mode = if (cfg.findMode(w.config(), name)) |i| i + 1 else 0,
@@ -486,8 +621,8 @@ fn runOnWindow(w: *Wm, action: cfg.Action, window: *Window) void {
             w.focusAndRaise(window);
         },
         .move_to_workspace => |n| {
-            w.moveToWorkspace(window, &w.workspaces[n - 1]);
-            if (window.workspace != w.activeWorkspace()) w.refocus();
+            w.moveToWorkspace(window, w.sibling(window.workspace, n));
+            if (window.workspace.number != w.activeWorkspace().number) w.refocus();
         },
         else => unreachable,
     }
@@ -508,8 +643,10 @@ pub fn spawnArgv(w: *Wm, argv: []const []const u8) void {
 pub fn setConfig(w: *Wm, loaded: cfg.Loaded) void {
     w.seat.dropBindings();
     w.switcher.finish(false);
+    const workspaces = w.config().workspaces;
     w.loaded.deinit();
     w.loaded = loaded;
+    if (w.config().workspaces != workspaces) w.regroup();
     w.mode = 0;
     w.applyConfig();
 }

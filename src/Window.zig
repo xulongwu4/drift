@@ -18,6 +18,8 @@ const log = std.log.scoped(.window);
 obj: *river.WindowV1,
 node: *river.NodeV1,
 workspace: *Wm.Workspace,
+/// Where the window goes back to when its output is plugged in again.
+home: ?Home = null,
 
 app_id: ?[:0]const u8 = null,
 /// The name of the window in other protocols.
@@ -70,6 +72,13 @@ sent: struct {
 } = .{},
 
 const Borders = struct { width: i32, color: u32, title: bool };
+
+pub const Home = struct {
+    /// Hash of the name of the output.
+    output: u64,
+    /// Relative to the area of the workspace.
+    float: Rect,
+};
 
 pub fn create(obj: *river.WindowV1) !*Window {
     const window = try wm.gpa.create(Window);
@@ -150,12 +159,13 @@ pub fn setMinimized(window: *Window, minimized: bool) void {
 
 /// Keep the floating window, including its frame, inside the output.
 pub fn fitFloat(window: *Window) void {
-    const output = window.workspace.output orelse return;
+    const area = if (window.workspace.output) |output| output.usable else window.workspace.area;
+    if (area.w == 0) return;
     const saved = window.placement;
     window.placement = .floating;
     defer window.placement = saved;
     const f = window.frame();
-    window.float = f.content(f.outer(window.float).fitInto(output.usable));
+    window.float = f.content(f.outer(window.float).fitInto(area));
 }
 
 pub fn toggleMaximized(window: *Window) void {
@@ -184,7 +194,7 @@ pub fn setup(window: *Window) void {
     for (wm.config().rules) |rule| {
         if (rule.app_id) |pattern| if (!config.glob(pattern, window.app_id orelse "")) continue;
         if (rule.title) |pattern| if (!config.glob(pattern, window.title orelse "")) continue;
-        if (rule.workspace) |n| window.workspace = &wm.workspaces[n - 1];
+        if (rule.workspace) |n| window.workspace = wm.sibling(window.workspace, n);
         if (rule.placement) |p| window.placement = p;
         if (rule.fullscreen) |f| window.fullscreen = f and window.resizable();
         if (rule.minimized) |m| window.setMinimized(m);

@@ -404,6 +404,7 @@ fn updateMove(seat: *Seat, op: *Op) void {
     const ws = output.workspace orelse return;
     if (window.workspace != ws) {
         window.workspace = ws;
+        window.home = null;
         wm.active_output = output;
     }
 }

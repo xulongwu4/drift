@@ -51,6 +51,9 @@ new login.
 
 `src/config.zig` lists all options and actions with their defaults.
 
+A workspace covers all monitors, which switch together. With `.workspaces = .per_output`, each monitor
+shows its own workspace instead.
+
 The window switcher takes application icons from `.switcher.icon_theme`, which is `hicolor` if it is not
 set. SVG icons need librsvg, which is loaded when it is installed.
 
@@ -65,7 +68,7 @@ set. SVG icons need librsvg, which is loaded when it is installed.
 | Super+w, then Shift+f | Fullscreen |
 | Super+arrows | Snap to halves and quarters |
 | Super+h/j/k/l | Focus in a direction |
-| Super+1..0, Super+Shift+1..0 | Show a workspace, move the window to it |
+| Super+1..0, Super+Shift+1..0 | Show a workspace on all monitors, move the window to it |
 | Super+q | Close |
 | Super+d | Show the desktop |
 | Super+Escape, Super+Shift+e | Reload the configuration, log out |

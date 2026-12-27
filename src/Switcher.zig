@@ -111,7 +111,7 @@ pub fn step(s: *Switcher, action: cfg.Action.SwitcherAction, mods: cfg.Modifiers
     for (wm.recent.items) |window| {
         const include = switch (action.scope) {
             .all => true,
-            .workspace => window.workspace == wm.activeWorkspace(),
+            .workspace => window.workspace.number == wm.activeWorkspace().number,
             .app => if (wm.focused) |focused|
                 std.mem.eql(u8, focused.app_id orelse "", window.app_id orelse "")
             else
@@ -374,7 +374,7 @@ fn drawCard(canvas: *draw.Canvas, window: *const Window, card: Rect, label_heigh
     var details: std.ArrayList(u8) = .empty;
     defer details.deinit(wm.gpa);
     if (window.minimized) try details.appendSlice(wm.gpa, "Minimized · ");
-    if (window.workspace != wm.activeWorkspace()) try details.print(wm.gpa, "Workspace {d} · ", .{window.workspace.number});
+    if (window.workspace.number != wm.activeWorkspace().number) try details.print(wm.gpa, "Workspace {d} · ", .{window.workspace.number});
     try details.appendSlice(wm.gpa, app.name);
     canvas.text(details.items, config.font, config.dim, x, label.y + line, label.right() - x, line);
 }

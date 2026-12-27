@@ -201,13 +201,18 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer) ![]const u8 {
         .workspaces => {
             for (&wm.workspaces) |*ws| {
                 const used = for (wm.windows.items) |window| {
-                    if (window.workspace == ws) break true;
+                    if (window.workspace.number == ws.number) break true;
                 } else false;
-                if (!used and ws.output == null) continue;
-                const here = if (ws.output) |output|
-                    if (client.output.len > 0) std.mem.eql(u8, client.output, output.name orelse "") else output == wm.active_output
-                else
-                    false;
+                var shown = false;
+                var here = false;
+                for (wm.outputs.items) |output| {
+                    if ((output.workspace orelse continue).number != ws.number) continue;
+                    shown = true;
+                    if (client.output.len > 0) {
+                        if (std.mem.eql(u8, client.output, output.name orelse "")) here = true;
+                    } else if (output == wm.active_output) here = true;
+                }
+                if (!used and !shown) continue;
                 if (w.end > 0) try w.writeAll("  ");
                 if (here) {
                     try w.print("<span color='#{x:0>6}'><b>{d}</b></span>", .{ wm.config().switcher.accent, ws.number });

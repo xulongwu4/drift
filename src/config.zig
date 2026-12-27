@@ -15,6 +15,8 @@ pub const Modifiers = river.SeatV1.Modifiers;
 pub const Config = struct {
     /// Space in pixels between snapped windows and the edges of the output.
     gaps: i32 = 0,
+    /// Whether all outputs show the same workspace, or each output its own one.
+    workspaces: enum { shared, per_output } = .shared,
     border: Border = .{},
     shadow: Shadow = .{},
     titlebar: Titlebar = .{},
@@ -173,8 +175,9 @@ pub const Action = union(enum) {
     workspace_next,
     workspace_prev,
     move_to_workspace: u8,
+    /// Only for `.workspaces = .per_output`.
     workspace_to_output: Direction,
-    /// Minimize all windows on the output, or bring them back.
+    /// Minimize all windows of the active workspace, or bring them back.
     show_desktop,
     switcher: SwitcherAction,
     /// "default" returns to the normal key bindings.
