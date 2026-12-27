@@ -66,4 +66,24 @@ pub fn build(b: *std.Build) void {
 
     const tests = b.addTest(.{ .root_module = root });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+
+    // The plugin for waybar. It is not built by default because it needs GTK 3.
+    const gtk = b.addTranslateC(.{
+        .root_source_file = b.path("src/waybar.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    gtk.linkSystemLibrary("gtk+-3.0", .{});
+    const plugin_root = b.createModule(.{
+        .root_source_file = b.path("src/waybar.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "c", .module = gtk.createModule() }},
+    });
+    plugin_root.linkSystemLibrary("gtk+-3.0", .{});
+    const plugin = b.addLibrary(.{ .name = "zig-wm-waybar", .linkage = .dynamic, .root_module = plugin_root });
+    b.step("waybar", "Build the plugin for waybar").dependOn(&b.addInstallArtifact(plugin, .{}).step);
+    const plugin_tests = b.addTest(.{ .root_module = plugin_root });
+    b.step("test-waybar", "Run unit tests of the plugin for waybar").dependOn(&b.addRunArtifact(plugin_tests).step);
 }

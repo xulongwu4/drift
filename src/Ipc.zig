@@ -105,6 +105,8 @@ fn handleLine(client: *Client, line: []const u8) void {
     }
     if (std.mem.eql(u8, command, "msg")) {
         runMessage(client, words.rest());
+    } else if (std.mem.eql(u8, command, "workspace")) {
+        showWorkspace(client, words.next() orelse "", words.next() orelse "");
     } else if (std.mem.eql(u8, command, "windows")) {
         listWindows(client) catch Wm.oom();
     } else if (std.mem.eql(u8, command, "activate")) {
@@ -126,6 +128,19 @@ fn runMessage(client: *Client, source: []const u8) void {
         return reply(client, writer.buffered());
     };
     wm.run(action, .{});
+    wm.markDirty();
+    reply(client, "ok\n");
+}
+
+/// The plugin for waybar uses this instead of an action, which would apply to the
+/// active output and not to the one with the bar.
+fn showWorkspace(client: *Client, number: []const u8, name: []const u8) void {
+    const n = std.fmt.parseInt(u8, number, 10) catch 0;
+    if (n < 1 or n > cfg.workspace_count) return reply(client, "error: there is no such workspace\n");
+    for (wm.outputs.items) |output| {
+        if (std.mem.eql(u8, name, output.name orelse "")) wm.active_output = output;
+    }
+    wm.run(.{ .workspace = n }, .{});
     wm.markDirty();
     reply(client, "ok\n");
 }
@@ -171,21 +186,32 @@ pub fn publish(ipc: *Ipc) void {
     for (ipc.clients.items) |client| if (!client.closed and client.topic != null) publishTo(client);
 }
 
-/// Send the state as JSON for a custom module of waybar.
+/// A workspace which is shown or has windows.
+const WorkspaceItem = struct { number: u8, active: bool };
+
+/// Send the state as JSON for a custom module of waybar. The plugin for waybar uses
+/// `workspaces` instead of `text`.
 fn publishTo(client: *Client) void {
     var text: std.Io.Writer.Allocating = .init(wm.gpa);
     defer text.deinit();
     var line: std.Io.Writer.Allocating = .init(wm.gpa);
     defer line.deinit();
-    const class = writeTopic(client, &text.writer) catch return;
-    line.writer.print("{f}\n", .{std.json.fmt(.{ .text = text.written(), .class = class }, .{})}) catch return;
+    var buffer: [cfg.workspace_count]WorkspaceItem = undefined;
+    var items: std.ArrayList(WorkspaceItem) = .initBuffer(&buffer);
+    const class = writeTopic(client, &text.writer, &items) catch return;
+    const state = .{
+        .text = text.written(),
+        .class = class,
+        .workspaces = if (client.topic == .workspaces) items.items else null,
+    };
+    line.writer.print("{f}\n", .{std.json.fmt(state, .{ .emit_null_optional_fields = false })}) catch return;
     const hash = std.hash.Wyhash.hash(0, line.written());
     if (hash == client.last) return;
     client.last = hash;
     reply(client, line.written());
 }
 
-fn writeTopic(client: *const Client, w: *std.Io.Writer) ![]const u8 {
+fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(WorkspaceItem)) ![]const u8 {
     switch (client.topic.?) {
         .mode => {
             if (wm.mode != 0) try w.writeAll(wm.modeName());
@@ -213,6 +239,7 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer) ![]const u8 {
                     } else if (output == wm.active_output) here = true;
                 }
                 if (!used and !shown) continue;
+                items.appendAssumeCapacity(.{ .number = ws.number, .active = here });
                 if (w.end > 0) try w.writeAll("  ");
                 if (here) {
                     try w.print("<span color='#{x:0>6}'><b>{d}</b></span>", .{ wm.config().switcher.accent, ws.number });

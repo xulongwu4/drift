@@ -65,6 +65,24 @@ shows its own workspace instead.
 The window switcher takes application icons from `.switcher.icon_theme`, which is `hicolor` if it is not
 set. SVG icons need librsvg, which is loaded when it is installed.
 
+### Waybar
+
+`zig-wm watch` is for custom modules with `"return-type": "json"`. Workspaces which can be clicked need the
+plugin, which is built with the headers of GTK 3:
+
+    zig build waybar -Doptimize=ReleaseSafe
+    install -D zig-out/lib/libzig-wm-waybar.so ~/.local/lib/zig-wm/libzig-wm-waybar.so
+
+Then add this module. Waybar does not expand `~` in the path:
+
+    "cffi/workspaces": {
+      "module_path": "/home/you/.local/lib/zig-wm/libzig-wm-waybar.so",
+      "on-scroll-up": "zig-wm msg .workspace_prev",
+      "on-scroll-down": "zig-wm msg .workspace_next"
+    }
+
+In the CSS, the buttons are `#workspaces button`, and those of visible workspaces have the class `active`.
+
 ## Default keys
 
 | Key | Action |
