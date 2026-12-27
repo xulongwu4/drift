@@ -11,6 +11,7 @@ const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const river = wayland.client.river;
 
+const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
 const geometry = @import("geometry.zig");
 const Direction = geometry.Direction;
@@ -60,7 +61,7 @@ io: std.Io,
 env: *std.process.Environ.Map,
 config_path: []const u8,
 loaded: cfg.Loaded,
-/// Changes when the configuration is loaded, so that everything is redrawn.
+/// Changes with the configuration and the button layout, so that everything is redrawn.
 generation: u32 = 0,
 reload_requested: bool = false,
 autostart: bool,
@@ -106,6 +107,7 @@ displays: Displays = .{},
 input: Input = .{},
 ipc: Ipc = .{},
 shadow_images: Shadow.Images = .{},
+button_layout: ButtonLayout = .{},
 
 fn wm() *Wm {
     return &@import("main.zig").wm;

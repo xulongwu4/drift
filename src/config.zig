@@ -61,6 +61,7 @@ pub const Config = struct {
         inactive_fg: u32 = 0x8e95a4,
         /// The buttons of the focused window. In other windows all of them
         /// have the colour `inactive_button`, except below the pointer.
+        /// Their order and side follow the setting button-layout of GNOME.
         minimize: u32 = 0xebcb8b,
         maximize: u32 = 0xa3be8c,
         close: u32 = 0xbf616a,

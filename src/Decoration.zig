@@ -9,6 +9,7 @@ const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const river = wayland.client.river;
 
+const ButtonLayout = @import("ButtonLayout.zig");
 const draw = @import("draw.zig");
 const geometry = @import("geometry.zig");
 const Seat = @import("Seat.zig");
@@ -16,14 +17,9 @@ const Shadow = @import("Shadow.zig");
 const Window = @import("Window.zig");
 const wm = &@import("main.zig").wm;
 
-pub const Button = enum { minimize, maximize, close };
+pub const Button = ButtonLayout.Button;
 
 const handle_size = 8;
-
-/// Distance between the centres of two buttons.
-const button_pitch = 22;
-/// Distance from the centre of the last button to the edge of the window.
-const button_margin = 17;
 
 window: *Window,
 
@@ -123,18 +119,17 @@ fn renderBar(d: *Decoration) !void {
     canvas.fill(wm.borderColor(focused));
     canvas.rect(bg, b, b, window.w, frame.title);
 
-    const right = b + window.w;
-    const title_x = b + 10;
-    const title_end = buttonCenter(right, .minimize) - button_pitch;
-    canvas.textAt(b + @divTrunc(window.w, 2), window.title orelse window.app_id orelse "", config.font, fg, title_x, b, title_end - title_x, frame.title);
-    for (std.enums.values(Button)) |button| {
+    const layout = &wm.button_layout;
+    const space = layout.title(window.w);
+    canvas.textAt(b + @divTrunc(window.w, 2), window.title orelse window.app_id orelse "", config.font, fg, b + space.start, b, space.end - space.start, frame.title);
+    for (layout.shown(), 0..) |button, i| {
         const hovered = d.hover == button;
         const color = if (!focused and !hovered) config.inactive_button else switch (button) {
             .minimize => config.minimize,
             .maximize => config.maximize,
             .close => config.close,
         };
-        drawButton(canvas.cr, button, hovered, color, buttonCenter(right, button), b + @divTrunc(frame.title, 2));
+        drawButton(canvas.cr, button, hovered, color, b + layout.center(window.w, i), b + @divTrunc(frame.title, 2));
     }
     d.bar.syncNextCommit();
     canvas.commit(d.bar_surface);
@@ -178,22 +173,8 @@ fn drawButton(cr: *c.cairo_t, button: Button, symbol: bool, color: u32, center_x
     c.cairo_fill(cr);
 }
 
-/// Centre of a button in a titlebar which ends at `right`.
-fn buttonCenter(right: i32, button: Button) i32 {
-    return right - button_margin - (2 - @as(i32, @backingInt(button))) * button_pitch;
-}
-
-/// The buttons can be pressed over the whole height, and close as far as the
-/// edge of the window, so that it is easy to hit in a maximized window.
-fn buttonIn(right: i32, x: i32) ?Button {
-    for ([_]Button{ .close, .maximize, .minimize }) |button| {
-        if (x >= buttonCenter(right, button) - button_pitch / 2) return button;
-    }
-    return null;
-}
-
 pub fn buttonAt(d: *const Decoration, x: i32) ?Button {
-    return buttonIn(d.window.frame().border + d.window.w, x);
+    return wm.button_layout.at(d.window.w, x - d.window.frame().border);
 }
 
 fn renderHandle(d: *Decoration) void {
@@ -235,15 +216,4 @@ pub fn edgesAt(d: *const Decoration, x: i32, y: i32) geometry.Edges {
         edges.right = x >= rect.w - corner;
     }
     return edges;
-}
-
-test "every button can be hit around its centre, and close up to the edge" {
-    const right = 565;
-    for (std.enums.values(Button)) |button| {
-        const x = buttonCenter(right, button);
-        try std.testing.expectEqual(button, buttonIn(right, x - button_pitch / 2));
-        try std.testing.expectEqual(button, buttonIn(right, x + button_pitch / 2 - 1));
-    }
-    try std.testing.expectEqual(null, buttonIn(right, buttonCenter(right, .minimize) - button_pitch / 2 - 1));
-    try std.testing.expectEqual(Button.close, buttonIn(right, right));
 }

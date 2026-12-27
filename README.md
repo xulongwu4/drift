@@ -49,6 +49,13 @@ If the file is missing or wrong at startup, the built-in `src/default_config.zon
 After a reload, `.env` applies to programs started from then on; River itself and `.autostart` need a
 new login.
 
+The titlebar buttons have the order and side of the setting `button-layout` of GNOME, which GTK
+applications follow too. A change applies at once:
+
+    gsettings set org.gnome.desktop.wm.preferences button-layout 'close:minimize,maximize'
+
+Without `gsettings`, the buttons are on the right. Their colours are in `.titlebar`.
+
 `src/config.zig` lists all options and actions with their defaults.
 
 A workspace covers all monitors, which switch together. With `.workspaces = .per_output`, each monitor

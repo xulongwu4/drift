@@ -8,6 +8,7 @@ const river = wayland.client.river;
 const zwlr = wayland.client.zwlr;
 const ext = wayland.client.ext;
 
+const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
 const Ipc = @import("Ipc.zig");
 const Wm = @import("Wm.zig");
@@ -58,7 +59,7 @@ pub fn main(init: std.process.Init) !void {
         return talk(init, arena, rest);
     }
 
-    const path = config_path orelse try defaultPath(init, arena);
+    const path = config_path orelse try userPath(init, arena, "zig-wm/config.zon") orelse fail("HOME is not set\n", .{});
     var message: std.Io.Writer.Allocating = .init(arena);
     var broken = false;
     const loaded = load(init.gpa, init.io, path, &message.writer) catch |err| blk: {
@@ -81,12 +82,13 @@ fn fail(comptime format: []const u8, args: anytype) noreturn {
     std.process.exit(1);
 }
 
-fn defaultPath(init: std.process.Init, arena: std.mem.Allocator) ![]const u8 {
+/// A path in the directory for configurations, null if there is no such directory.
+fn userPath(init: std.process.Init, arena: std.mem.Allocator, name: []const u8) !?[]const u8 {
     if (init.environ_map.get("XDG_CONFIG_HOME")) |dir| {
-        if (dir.len > 0) return std.fs.path.join(arena, &.{ dir, "zig-wm/config.zon" });
+        if (dir.len > 0) return try std.fs.path.join(arena, &.{ dir, name });
     }
-    const home = init.environ_map.get("HOME") orelse fail("HOME is not set\n", .{});
-    return std.fs.path.join(arena, &.{ home, ".config/zig-wm/config.zon" });
+    const home = init.environ_map.get("HOME") orelse return null;
+    return try std.fs.path.join(arena, &.{ home, ".config", name });
 }
 
 /// Read the configuration. If there is no file, the built-in one is used.
@@ -236,7 +238,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     };
     // Wait until the autostart commands have made notifications possible.
     if (config_error) |text| notifyConfigError("sleep 3", text);
-    try loop(display, watcher);
+    try loop(display, watcher, try watchSettings(init));
 }
 
 /// Watch the directory of the configuration and, if it is a symbolic link, of its target.
@@ -254,8 +256,44 @@ fn watchConfig(init: std.process.Init) !i32 {
     return fd;
 }
 
-fn loop(display: *wl.Display, watcher: i32) !void {
+/// Watch the database with the settings of the desktop, the file is replaced after a change.
+fn watchSettings(init: std.process.Init) !i32 {
+    const dir = try userPath(init, init.gpa, "dconf") orelse return -1;
+    defer init.gpa.free(dir);
+    const dir_z = try init.gpa.dupeSentinel(u8, dir, 0);
+    defer init.gpa.free(dir_z);
+    const fd: i32 = @intCast(linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK));
+    if (fd >= 0) _ = linux.inotify_add_watch(fd, dir_z, linux.IN.MOVED_TO);
+    return fd;
+}
+
+/// Returns the pipe for the answer, or -1 without the program gsettings.
+fn askButtonLayout() i32 {
+    const child = std.process.spawn(wm.io, .{
+        .argv = &.{ "gsettings", "get", "org.gnome.desktop.wm.preferences", "button-layout" },
+        .environ_map = wm.env,
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    }) catch return -1;
+    return child.stdout.?.handle;
+}
+
+fn useButtonLayout(pipe: i32) void {
+    var buf: [1024]u8 = undefined;
+    const n = posix.read(pipe, &buf) catch 0;
+    // There is no answer if the setting does not exist on this system.
+    if (n == 0) return;
+    const layout: ButtonLayout = .parse(std.mem.trim(u8, buf[0..n], "'\n"));
+    if (std.meta.eql(layout, wm.button_layout)) return;
+    wm.button_layout = layout;
+    wm.generation += 1;
+    wm.markDirty();
+}
+
+fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
     var fds: std.ArrayList(posix.pollfd) = .empty;
+    var button_layout = askButtonLayout();
     var config_hash = hashConfig();
     while (wm.running) {
         if (wm.reload_requested) {
@@ -270,7 +308,7 @@ fn loop(display: *wl.Display, watcher: i32) !void {
         fds.clearRetainingCapacity();
         const out: i16 = if (blocked) posix.POLL.OUT else 0;
         try fds.append(wm.gpa, .{ .fd = display.getFd(), .events = posix.POLL.IN | out, .revents = 0 });
-        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd, wm.switcher.timer }) |fd| {
+        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd, wm.switcher.timer, settings_watcher, button_layout }) |fd| {
             try fds.append(wm.gpa, .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 });
         }
         const clients = wm.ipc.clients.items;
@@ -295,9 +333,20 @@ fn loop(display: *wl.Display, watcher: i32) !void {
             }
         }
         if (fds.items[2].revents != 0) wm.seat.handleTimer();
-        for (clients, fds.items[5..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
+        for (clients, fds.items[7..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
         if (fds.items[3].revents != 0) wm.ipc.accept();
         if (fds.items[4].revents != 0) wm.switcher.handleTimer();
+        if (fds.items[6].revents != 0) {
+            useButtonLayout(button_layout);
+            _ = linux.close(button_layout);
+            button_layout = -1;
+        }
+        if (fds.items[5].revents != 0) {
+            var buf: [4096]u8 align(8) = undefined;
+            _ = posix.read(settings_watcher, &buf) catch 0;
+            if (button_layout >= 0) _ = linux.close(button_layout);
+            button_layout = askButtonLayout();
+        }
         wm.ipc.prune();
     }
 }
@@ -333,7 +382,7 @@ fn notifyConfigError(comptime before: []const u8, text: []const u8) void {
 test {
     _ = @import("geometry.zig");
     _ = @import("Shadow.zig");
-    _ = @import("Decoration.zig");
+    _ = @import("ButtonLayout.zig");
     _ = @import("Icons.zig");
     _ = @import("Switcher.zig");
     _ = @import("draw.zig");
