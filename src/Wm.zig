@@ -186,6 +186,7 @@ fn manage(w: *Wm) void {
         }
     }
     w.seat.manageBindings();
+    w.seat.entered = false;
     if (w.active_output) |output| if (w.default_output != output) {
         output.layer_shell.setDefault();
         w.default_output = output;

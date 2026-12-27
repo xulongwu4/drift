@@ -69,6 +69,8 @@ serial: u32 = 0,
 x: i32 = 0,
 y: i32 = 0,
 hovered: ?*Window = null,
+/// The pointer entered `hovered` in the current manage sequence.
+entered: bool = false,
 pointer_output: ?*Output = null,
 
 target: ?*Target = null,
@@ -251,7 +253,10 @@ fn handleXkbEvent(_: *river.XkbBindingsSeatV1, event: river.XkbBindingsSeatV1.Ev
 fn handleEvent(_: *river.SeatV1, event: river.SeatV1.Event, seat: *Seat) void {
     switch (event) {
         .wl_seat => |args| seat.bindPointer(args.name) catch |err| std.process.fatal("wl_seat: {t}", .{err}),
-        .pointer_enter => |args| seat.hovered = Window.from(args.window),
+        .pointer_enter => |args| {
+            seat.hovered = Window.from(args.window);
+            seat.entered = true;
+        },
         .pointer_leave => seat.hovered = null,
         .pointer_position => |args| seat.pointerMoved(args.x, args.y),
         .window_interaction => |args| if (Window.from(args.window)) |window| {
@@ -276,9 +281,11 @@ fn pointerMoved(seat: *Seat, x: i32, y: i32) void {
         seat.pointer_output = output;
         wm.active_output = output;
     };
-    // This event is only sent if the pointer moved, so windows which appear under
-    // a resting pointer do not take the focus.
-    if (wm.config().focus_follows_mouse and seat.op == null and !wm.switcher.open) {
+    // Windows which appear under a resting pointer do not take the focus, because
+    // this event is only sent if the pointer moved. Motion inside of a window does
+    // not take it either: River reports it late, with the next change of any kind.
+    const busy = seat.op != null or seat.layer_focus or wm.switcher.open;
+    if (wm.config().focus_follows_mouse and seat.entered and !busy) {
         if (seat.hovered) |window| if (window != wm.focused and window.visible()) wm.focus(window);
     }
 }
