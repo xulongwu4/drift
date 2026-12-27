@@ -52,9 +52,6 @@ pub const Config = struct {
     pub const Titlebar = struct {
         /// 0 turns titlebars off.
         height: i32 = 28,
-        /// Of the top corners of windows which are neither maximized nor
-        /// fullscreen. At most the height is used, 0 makes them square.
-        corner_radius: i32 = 10,
         font: [:0]const u8 = "Sans 10",
         active_bg: u32 = 0x3b4252,
         active_fg: u32 = 0xeceff4,
@@ -223,7 +220,6 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
     // Written so that nan is refused, too.
     for ([_]f64{ shadow.active, shadow.inactive }) |strength| if (!(strength >= 0 and strength <= 4))
         return invalid(message, "strength outside 0-4 for", "shadow");
-    if (config.titlebar.corner_radius < 0) return invalid(message, "negative", "titlebar.corner_radius");
     try validateBinds(config, config.binds, message);
     for (config.modes) |mode| try validateBinds(config, mode.binds, message);
     for (config.rules) |rule| if (rule.workspace) |n| {
@@ -401,7 +397,4 @@ test "report mistakes" {
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 24, .active = -1 } }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "shadow") != null);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 1000 } }", &message));
-    message = .fixed(&buf);
-    try std.testing.expectError(error.InvalidConfig, testParse(".{ .titlebar = .{ .corner_radius = -1 } }", &message));
-    try std.testing.expect(mem.indexOf(u8, message.buffered(), "corner_radius") != null);
 }

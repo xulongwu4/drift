@@ -120,13 +120,6 @@ pub fn frame(window: *const Window) geometry.Frame {
     };
 }
 
-/// Radius of the top corners of the frame. River cannot round the content of a
-/// window, so only a titlebar has round corners.
-pub fn cornerRadius(window: *const Window) i32 {
-    if (window.placement == .maximized) return 0;
-    return @min(wm.config().titlebar.corner_radius, window.frame().title);
-}
-
 /// Where the content of the window should be. The workspace must be visible.
 fn target(window: *const Window) Rect {
     const output = window.workspace.output.?;

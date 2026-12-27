@@ -58,34 +58,6 @@ pub const Canvas = struct {
         std.posix.munmap(canvas.memory);
     }
 
-    /// Make the whole canvas transparent.
-    pub fn clear(canvas: *Canvas) void {
-        c.cairo_surface_flush(canvas.cairo_surface);
-        @memset(canvas.memory, 0);
-        c.cairo_surface_mark_dirty(canvas.cairo_surface);
-    }
-
-    /// Until `unclip`, draw only inside a box with round corners at the top.
-    pub fn clip(canvas: *Canvas, x: i32, y: i32, w: i32, h: i32, radius: i32) void {
-        const left: f64 = @floatFromInt(x);
-        const top: f64 = @floatFromInt(y);
-        const right: f64 = @floatFromInt(x + w);
-        const bottom: f64 = @floatFromInt(y + h);
-        const r: f64 = @floatFromInt(@max(0, @min(radius, @divTrunc(w, 2))));
-        c.cairo_save(canvas.cr);
-        c.cairo_new_path(canvas.cr);
-        c.cairo_arc(canvas.cr, left + r, top + r, r, std.math.pi, 1.5 * std.math.pi);
-        c.cairo_arc(canvas.cr, right - r, top + r, r, 1.5 * std.math.pi, 2 * std.math.pi);
-        c.cairo_line_to(canvas.cr, right, bottom);
-        c.cairo_line_to(canvas.cr, left, bottom);
-        c.cairo_close_path(canvas.cr);
-        c.cairo_clip(canvas.cr);
-    }
-
-    pub fn unclip(canvas: *Canvas) void {
-        c.cairo_restore(canvas.cr);
-    }
-
     pub fn fill(canvas: *Canvas, color: u32) void {
         setColor(canvas.cr, color);
         c.cairo_paint(canvas.cr);
