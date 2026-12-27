@@ -317,6 +317,8 @@ fn notifyConfigError(comptime before: []const u8, text: []const u8) void {
 test {
     _ = @import("geometry.zig");
     _ = @import("Shadow.zig");
+    _ = @import("Decoration.zig");
+    _ = @import("draw.zig");
     _ = cfg;
 }
 

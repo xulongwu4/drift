@@ -71,6 +71,11 @@ pub const Canvas = struct {
 
     /// Draw one line of text, vertically centered and shortened to the width.
     pub fn text(canvas: *Canvas, string: []const u8, font: [:0]const u8, color: u32, x: i32, y: i32, w: i32, h: i32) void {
+        canvas.textAt(null, string, font, color, x, y, w, h);
+    }
+
+    /// Text in the given box, around the position `center` if there is one.
+    pub fn textAt(canvas: *Canvas, center: ?i32, string: []const u8, font: [:0]const u8, color: u32, x: i32, y: i32, w: i32, h: i32) void {
         if (w <= 0) return;
         const layout = c.pango_cairo_create_layout(canvas.cr) orelse return;
         defer c.g_object_unref(layout);
@@ -81,10 +86,12 @@ pub const Canvas = struct {
         c.pango_layout_set_ellipsize(layout, c.PANGO_ELLIPSIZE_END);
         c.pango_layout_set_width(layout, w * c.PANGO_SCALE);
         c.pango_layout_set_text(layout, string.ptr, @intCast(string.len));
+        var text_w: c_int = 0;
         var text_h: c_int = 0;
-        c.pango_layout_get_pixel_size(layout, null, &text_h);
+        c.pango_layout_get_pixel_size(layout, &text_w, &text_h);
+        const start = if (center) |position| centered(position, text_w, x, x + w) else x;
         setColor(canvas.cr, color);
-        c.cairo_move_to(canvas.cr, @floatFromInt(x), @floatFromInt(y + @divTrunc(h - text_h, 2)));
+        c.cairo_move_to(canvas.cr, @floatFromInt(start), @floatFromInt(y + @divTrunc(h - text_h, 2)));
         c.pango_cairo_show_layout(canvas.cr, layout);
     }
 
@@ -95,6 +102,12 @@ pub const Canvas = struct {
         surface.commit();
     }
 };
+
+/// Where to start a text of this width so that its middle is at `center`, or as
+/// close to it as possible between `left` and `right`.
+fn centered(center: i32, text_w: i32, left: i32, right: i32) i32 {
+    return @max(left, @min(center - @divTrunc(text_w, 2), right - text_w));
+}
 
 pub fn setColor(cr: *c.cairo_t, color: u32) void {
     c.cairo_set_source_rgb(cr, channel(color, 16), channel(color, 8), channel(color, 0));
@@ -127,3 +140,10 @@ pub const Swapchain = struct {
         s.* = .{};
     }
 };
+
+test "centred text makes room for what is beside it" {
+    try std.testing.expectEqual(250, centered(300, 100, 10, 500));
+    try std.testing.expectEqual(110, centered(300, 380, 10, 500));
+    try std.testing.expectEqual(80, centered(300, 420, 10, 500));
+    try std.testing.expectEqual(10, centered(300, 490, 10, 500));
+}

@@ -51,13 +51,18 @@ pub const Config = struct {
 
     pub const Titlebar = struct {
         /// 0 turns titlebars off.
-        height: i32 = 28,
-        font: [:0]const u8 = "Sans 10",
-        active_bg: u32 = 0x3b4252,
-        active_fg: u32 = 0xeceff4,
-        inactive_bg: u32 = 0x2e3440,
-        inactive_fg: u32 = 0x7b88a1,
-        button_hover_bg: u32 = 0x4c566a,
+        height: i32 = 38,
+        font: [:0]const u8 = "Sans Bold 10",
+        active_bg: u32 = 0x2b313c,
+        active_fg: u32 = 0xd8dee9,
+        inactive_bg: u32 = 0x2b313c,
+        inactive_fg: u32 = 0x8e95a4,
+        /// The buttons of the focused window. In other windows all of them
+        /// have the colour `inactive_button`, except below the pointer.
+        minimize: u32 = 0xebcb8b,
+        maximize: u32 = 0xa3be8c,
+        close: u32 = 0xbf616a,
+        inactive_button: u32 = 0x3b4252,
     };
 
     pub const Switcher = struct {
