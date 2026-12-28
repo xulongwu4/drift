@@ -13,5 +13,5 @@
         },
     },
     .fingerprint = 0x1d35cedbecf81b1e,
-    .paths = .{ "build.zig", "build.zig.zon", "src", "protocol", "zig-wm.desktop", "README.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "protocol", "zig-wm.desktop", "README.md", "LICENSE" },
 }

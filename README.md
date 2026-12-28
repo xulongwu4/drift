@@ -5,18 +5,22 @@ A floating, keyboard driven window manager for Wayland, written in Zig. It runs 
 One file, `~/.config/zig-wm/config.zon`, describes the session: keys, rules, monitors, input devices,
 environment and autostart.
 
+![Three floating windows and the window switcher with their pictures](screenshot.png)
+
+It is developed and tested on Solus only, with AMD and NVIDIA graphics.
+
 ## Install
 
-1. Install the build dependencies of River. On Solus:
+1. Install the build dependencies of River and zig-wm. On Solus:
 
        sudo eopkg install -c system.devel
-       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel
+       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel wayland-devel libxkbcommon-devel pango-devel
 
 2. In a checkout of River 0.5.2, build River:
 
        zig build -Dxwayland -Doptimize=ReleaseSafe --prefix ~/.local
 
-3. In this repository, build zig-wm (Zig 0.17):
+3. In this repository, build zig-wm (Zig 0.17.1):
 
        zig build -Doptimize=ReleaseSafe --prefix ~/.local
 
@@ -69,7 +73,7 @@ set. SVG icons need librsvg, which is loaded when it is installed.
 ### Waybar
 
 `zig-wm watch` is for custom modules with `"return-type": "json"`. Workspaces which can be clicked need the
-plugin, which is built with the headers of GTK 3:
+plugin, which is built with the headers of GTK 3 (`libgtk-3-devel` on Solus):
 
     zig build waybar -Doptimize=ReleaseSafe
     install -D zig-out/lib/libzig-wm-waybar.so ~/.local/lib/zig-wm/libzig-wm-waybar.so
@@ -116,3 +120,8 @@ arrow keys and Return, or click. Escape cancels.
 ## Test
 
 `zig build test` runs the unit tests.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). The files in `protocol/` have their own licenses, which are in their
+headers.
