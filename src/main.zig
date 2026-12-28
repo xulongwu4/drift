@@ -279,6 +279,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     if (globals.input_manager) |manager| wm.input.init(manager, globals.libinput);
     wm.previews.init(globals.toplevels, globals.window_sources, globals.output_sources, globals.copier);
     try wm.switcher.init();
+    try wm.nudge.init();
     wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
     wm.applyConfig();
     const watcher = watchConfig(init) catch |err| blk: {
@@ -358,7 +359,7 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
         fds.clearRetainingCapacity();
         const out: i16 = if (blocked) posix.POLL.OUT else 0;
         try fds.append(wm.gpa, .{ .fd = display.getFd(), .events = posix.POLL.IN | out, .revents = 0 });
-        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd, wm.switcher.timer, settings_watcher, button_layout }) |fd| {
+        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd, wm.switcher.timer, settings_watcher, button_layout, wm.nudge.timer }) |fd| {
             try fds.append(wm.gpa, .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 });
         }
         const clients = wm.ipc.clients.items;
@@ -383,9 +384,10 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
             }
         }
         if (fds.items[2].revents != 0) wm.seat.handleTimer();
-        for (clients, fds.items[7..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
+        for (clients, fds.items[8..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
         if (fds.items[3].revents != 0) wm.ipc.accept();
         if (fds.items[4].revents != 0) wm.switcher.handleTimer();
+        if (fds.items[7].revents != 0) wm.nudge.handleTimer();
         if (fds.items[6].revents != 0) {
             useButtonLayout(button_layout);
             _ = linux.close(button_layout);

@@ -229,7 +229,11 @@ pub fn finish(s: *Switcher, accept: bool) void {
     }
     if (s.client) |client| {
         s.client = null;
-        if (accept) client.sendChoice(s.items.items[s.selected]);
+        if (accept) {
+            const item = s.items.items[s.selected];
+            client.sendChoice(item);
+            if (item == .output) wm.nudge.start(item.output);
+        }
         client.closed = true;
     } else if (accept) wm.activate(s.items.items[s.selected].window);
 }

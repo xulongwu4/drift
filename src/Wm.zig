@@ -20,6 +20,7 @@ const Displays = @import("Displays.zig");
 const Input = @import("Input.zig");
 const Icons = @import("Icons.zig");
 const Ipc = @import("Ipc.zig");
+const Nudge = @import("Nudge.zig");
 const Output = @import("Output.zig");
 const Previews = @import("Previews.zig");
 const Seat = @import("Seat.zig");
@@ -102,6 +103,7 @@ mode: usize = 0,
 seat: Seat = .{},
 switcher: Switcher = .{},
 previews: Previews = .{},
+nudge: Nudge = .{},
 icons: Icons = .{},
 displays: Displays = .{},
 input: Input = .{},
@@ -208,6 +210,7 @@ fn render(w: *Wm) void {
         w.stack_dirty = false;
     }
     w.switcher.render() catch |err| log.err("failed to draw the switcher: {t}", .{err});
+    w.nudge.render() catch |err| log.err("failed to redraw the shared output: {t}", .{err});
     w.obj.renderFinish();
 }
 
@@ -371,6 +374,7 @@ pub fn removeOutput(w: *Wm, output: *Output) void {
     w.evacuate(output);
     w.seat.forgetOutput(output);
     w.switcher.forget(.{ .output = output });
+    w.nudge.forget(output);
     output.destroy();
 }
 
