@@ -11,6 +11,7 @@ pub fn build(b: *std.Build) void {
     scanner.addSystemProtocol("staging/single-pixel-buffer/single-pixel-buffer-v1.xml");
     scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
+    scanner.addSystemProtocol("staging/ext-idle-notify/ext-idle-notify-v1.xml");
     scanner.addSystemProtocol("staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml");
     scanner.addSystemProtocol("staging/ext-image-capture-source/ext-image-capture-source-v1.xml");
     scanner.addSystemProtocol("staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml");
@@ -20,6 +21,7 @@ pub fn build(b: *std.Build) void {
     scanner.addCustomProtocol(b.path("protocol/river-input-management-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/river-libinput-config-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/wlr-output-management-unstable-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/wlr-output-power-management-unstable-v1.xml"));
 
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_shm", 1);
@@ -28,6 +30,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("wp_viewporter", 1);
     scanner.generate("wp_single_pixel_buffer_manager_v1", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 1);
+    scanner.generate("ext_idle_notifier_v1", 1);
     scanner.generate("ext_foreign_toplevel_list_v1", 1);
     scanner.generate("ext_foreign_toplevel_image_capture_source_manager_v1", 1);
     scanner.generate("ext_output_image_capture_source_manager_v1", 1);
@@ -38,6 +41,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("river_input_manager_v1", 2);
     scanner.generate("river_libinput_config_v1", 2);
     scanner.generate("zwlr_output_manager_v1", 4);
+    scanner.generate("zwlr_output_power_manager_v1", 1);
 
     const c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),
@@ -45,6 +49,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     c.linkSystemLibrary("pangocairo", .{});
+    c.linkSystemLibrary("libsystemd", .{});
 
     const root = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -61,6 +66,7 @@ pub fn build(b: *std.Build) void {
     root.linkSystemLibrary("wayland-client", .{});
     root.linkSystemLibrary("xkbcommon", .{});
     root.linkSystemLibrary("pangocairo", .{});
+    root.linkSystemLibrary("libsystemd", .{});
 
     const exe = b.addExecutable(.{ .name = "zig-wm", .root_module = root });
     b.installArtifact(exe);

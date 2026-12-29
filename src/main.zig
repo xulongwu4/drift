@@ -10,6 +10,7 @@ const ext = wayland.client.ext;
 
 const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
+const Idle = @import("Idle.zig");
 const Ipc = @import("Ipc.zig");
 const Wm = @import("Wm.zig");
 
@@ -22,10 +23,11 @@ const usage =
     \\       zig-wm [options] session          start River with this window manager
     \\       zig-wm [options] check            check the configuration
     \\       zig-wm msg <action>               run an action, for example: zig-wm msg .show_desktop
-    \\       zig-wm watch <topic> [output]     print workspaces, title or mode for waybar
+    \\       zig-wm watch <topic> [output]     print workspaces, title, mode or lock for waybar
     \\       zig-wm windows                    list the windows as JSON
     \\       zig-wm activate <id>              switch to a window from that list
     \\       zig-wm pick                       choose a monitor or window to share, for a portal
+    \\       zig-wm idle                       lock and turn monitors off when idle, lock before sleep
     \\
     \\options:
     \\  --config <path>   default: $XDG_CONFIG_HOME/zig-wm/config.zon
@@ -62,6 +64,9 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, command, "pick")) return pick(init, arena);
 
+    const idle = std.mem.eql(u8, command, "idle");
+    // It is started in the session, and reads the same file as the window manager.
+    if (idle and config_path == null) config_path = init.environ_map.get("ZIG_WM_CONFIG");
     const path = config_path orelse try userPath(init, arena, "zig-wm/config.zon") orelse fail("HOME is not set\n", .{});
     var message: std.Io.Writer.Allocating = .init(arena);
     var broken = false;
@@ -75,6 +80,10 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, command, "check")) std.process.exit(0);
     if (std.mem.eql(u8, command, "session")) return session(init, arena, path, &loaded.config, autostart);
+    if (idle) {
+        try Idle.run(init, path, loaded);
+        std.process.exit(0);
+    }
     if (command.len > 0) fail(usage, .{});
     try run(init, path, loaded, autostart, if (broken) message.written() else null);
     std.process.exit(0);
@@ -110,7 +119,7 @@ fn builtin(gpa: std.mem.Allocator) !cfg.Loaded {
     return cfg.parse(gpa, @embedFile("default_config"), "built-in configuration", &discarding.writer);
 }
 
-fn readConfig(gpa: std.mem.Allocator, io: std.Io, path: []const u8) ![:0]u8 {
+pub fn readConfig(gpa: std.mem.Allocator, io: std.Io, path: []const u8) ![:0]u8 {
     return std.Io.Dir.cwd().readFileAllocOptions(io, path, gpa, .limited(1 << 20), .of(u8), 0);
 }
 
@@ -161,10 +170,7 @@ fn talk(init: std.process.Init, arena: std.mem.Allocator, words: []const [:0]con
 
 /// Send a line to the running window manager. Returns the socket for the answer.
 fn send(init: std.process.Init, line: []const u8) !i32 {
-    var buf: [256]u8 = undefined;
-    const addr = try Ipc.address(try Ipc.socketPath(&buf, init.environ_map));
-    const fd: i32 = @intCast(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0));
-    if (linux.errno(linux.connect(fd, &addr, @sizeOf(linux.sockaddr.un))) != .SUCCESS) fail("zig-wm is not running\n", .{});
+    const fd = Ipc.connect(init.environ_map, 0) catch fail("zig-wm is not running\n", .{});
     _ = linux.sendto(fd, line.ptr, line.len, linux.MSG.NOSIGNAL, null, 0);
     return fd;
 }
@@ -240,13 +246,19 @@ fn handleRegistry(registry: *wl.Registry, event: wl.Registry.Event, globals: *Gl
     }
 }
 
-fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: bool, config_error: ?[]const u8) !void {
-    // The kernel reaps programs which were started and have exited.
+/// The kernel reaps programs which were started and have exited.
+pub fn reapChildren() void {
     posix.sigaction(.CHLD, &.{
         .handler = .{ .handler = posix.SIG.DFL },
         .mask = posix.sigemptyset(),
         .flags = posix.SA.NOCLDWAIT,
     }, null);
+}
+
+fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: bool, config_error: ?[]const u8) !void {
+    reapChildren();
+    // For `zig-wm idle`, which is started in the session.
+    try init.environ_map.put("ZIG_WM_CONFIG", path);
 
     const display = wl.Display.connect(null) catch fail("no Wayland compositor is running, use: zig-wm session\n", .{});
     const registry = try display.getRegistry();
@@ -262,6 +274,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
         .config_path = path,
         .loaded = loaded,
         .autostart = autostart,
+        .display = display,
         .compositor = globals.compositor orelse return error.MissingProtocol,
         .shm = globals.shm orelse return error.MissingProtocol,
         .viewporter = globals.viewporter orelse return error.MissingProtocol,
@@ -282,7 +295,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     try wm.nudge.init();
     wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
     wm.applyConfig();
-    const watcher = watchConfig(init) catch |err| blk: {
+    const watcher = watchConfig(init, path) catch |err| blk: {
         std.log.err("changes of the configuration are not noticed: {t}", .{err});
         break :blk -1;
     };
@@ -292,18 +305,22 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
 }
 
 /// Watch the directory of the configuration and, if it is a symbolic link, of its target.
-fn watchConfig(init: std.process.Init) !i32 {
-    const fd: i32 = @intCast(linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK));
-    if (fd < 0) return error.InotifyFailed;
-    const real = std.Io.Dir.cwd().realPathFileAlloc(init.io, wm.config_path, init.gpa) catch null;
+pub fn watchConfig(init: std.process.Init, path: []const u8) !i32 {
+    const rc = linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK);
+    if (linux.errno(rc) != .SUCCESS) return error.InotifyFailed;
+    const fd: i32 = @intCast(rc);
+    errdefer _ = linux.close(fd);
+    const real = std.Io.Dir.cwd().realPathFileAlloc(init.io, path, init.gpa) catch null;
     defer if (real) |r| init.gpa.free(r);
-    for ([_]?[]const u8{ wm.config_path, real }) |optional| {
+    var watched = false;
+    for ([_]?[]const u8{ path, real }) |optional| {
         const dir = std.fs.path.dirname(optional orelse continue) orelse ".";
         const dir_z = try init.gpa.dupeSentinel(u8, dir, 0);
         defer init.gpa.free(dir_z);
-        _ = linux.inotify_add_watch(fd, dir_z, linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO | linux.IN.CREATE);
+        const watch = linux.inotify_add_watch(fd, dir_z, linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO | linux.IN.CREATE);
+        if (linux.errno(watch) == .SUCCESS) watched = true else std.log.warn("changes in {s} are not noticed", .{dir});
     }
-    return fd;
+    return if (watched) fd else error.InotifyFailed;
 }
 
 /// Watch the database with the settings of the desktop, the file is replaced after a change.
@@ -402,9 +419,10 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
     }
 }
 
-fn disconnected(display: *wl.Display) !void {
+pub fn disconnected(display: *wl.Display) !void {
     // River closes the connection at the end of the session.
-    if (display.getError() == @backingInt(posix.E.PROTO)) return error.ProtocolError;
+    const err = display.getError();
+    if (err != 0 and err != @backingInt(posix.E.PIPE) and err != @backingInt(posix.E.CONNRESET)) return error.ProtocolError;
 }
 
 /// Null if the file is missing or empty, which happens while it is being written.
@@ -436,6 +454,7 @@ test {
     _ = @import("ButtonLayout.zig");
     _ = @import("Icons.zig");
     _ = @import("Switcher.zig");
+    _ = Idle;
     _ = @import("draw.zig");
     _ = cfg;
 }

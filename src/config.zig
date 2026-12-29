@@ -32,6 +32,7 @@ pub const Config = struct {
     env: []const Env = &.{},
     /// Shell commands which run once when the session starts.
     autostart: []const []const u8 = &.{},
+    idle: Idle = .{},
     rules: []const Rule = &.{},
     binds: []const Bind = &.{},
     modes: []const Mode = &.{},
@@ -126,6 +127,20 @@ pub const Config = struct {
     };
 
     pub const Env = struct { name: []const u8, value: []const u8 };
+
+    /// For the program `zig-wm idle`, which has to be started in `.autostart`.
+    pub const Idle = struct {
+        /// Also runs before the computer sleeps, which waits until the screen is locked.
+        lock: ?struct {
+            /// Seconds without input.
+            after: u32,
+            /// Shell command which starts the lock screen.
+            run: []const u8,
+        } = null,
+        screens_off: ?struct { after: u32 } = null,
+        /// Shell command which runs when the computer wakes up.
+        after_sleep: ?[]const u8 = null,
+    };
 
     pub const Rule = struct {
         /// * matches any text, null matches every window.
@@ -239,6 +254,13 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
         return invalid(message, "strength outside 0-4 for", "shadow");
     const preview_height = config.switcher.preview_height;
     if (preview_height < 40 or preview_height > 600) return invalid(message, "preview_height outside 40-600 for", "switcher");
+    const idle = &config.idle;
+    for ([_]?u32{
+        if (idle.lock) |lock| lock.after else null,
+        if (idle.screens_off) |screens_off| screens_off.after else null,
+    }) |after| if (after) |seconds| {
+        if (seconds < 1 or seconds > std.time.s_per_day) return invalid(message, "after outside 1-86400 for", "idle");
+    };
     try validateBinds(config, config.binds, message);
     for (config.modes) |mode| try validateBinds(config, mode.binds, message);
     for (config.rules) |rule| if (rule.workspace) |n| {
@@ -416,6 +438,9 @@ test "report mistakes" {
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 24, .active = -1 } }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "shadow") != null);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 1000 } }", &message));
+    message = .fixed(&buf);
+    try std.testing.expectError(error.InvalidConfig, testParse(".{ .idle = .{ .lock = .{ .after = 0, .run = \"lock\" } } }", &message));
+    try std.testing.expect(mem.indexOf(u8, message.buffered(), "idle") != null);
     message = .fixed(&buf);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .switcher = .{ .preview_height = 0 } }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "switcher") != null);

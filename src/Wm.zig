@@ -68,6 +68,7 @@ reload_requested: bool = false,
 autostart: bool,
 running: bool = true,
 
+display: *wl.Display,
 compositor: *wl.Compositor,
 shm: *wl.Shm,
 viewporter: *wp.Viewporter,

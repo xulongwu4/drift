@@ -14,7 +14,7 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 1. Install the build dependencies of River and zig-wm. On Solus:
 
        sudo eopkg install -c system.devel
-       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel wayland-devel libxkbcommon-devel pango-devel
+       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel wayland-devel libxkbcommon-devel pango-devel systemd-devel
 
 2. In a checkout of River 0.5.2, build River:
 
@@ -42,10 +42,11 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 | `zig-wm session` | Start River with zig-wm |
 | `zig-wm check` | Check the configuration |
 | `zig-wm msg <action>` | Run an action, for example `zig-wm msg '.{ .workspace = 2 }'` |
-| `zig-wm watch <workspaces\|title\|mode>` | Print JSON lines for waybar |
+| `zig-wm watch <workspaces\|title\|mode\|lock>` | Print JSON lines for waybar |
 | `zig-wm windows` | List the windows as JSON, the most recently used one first |
 | `zig-wm activate <id>` | Switch to a window from that list |
 | `zig-wm pick` | Choose a monitor or a window to share and print it, see below |
+| `zig-wm idle` | Lock the screen and turn the monitors off when idle, see below |
 
 `--config <path>` selects another file. `--no-autostart` skips the autostart commands.
 
@@ -87,6 +88,30 @@ Then add this module. Waybar does not expand `~` in the path:
     }
 
 In the CSS, the buttons are `#workspaces button`, and those of visible workspaces have the class `active`.
+
+### Idle and sleep
+
+`zig-wm idle` replaces programs like swayidle. It needs a lock screen, for example hyprlock or swaylock:
+
+    .idle = .{
+        .lock = .{ .after = 300, .run = "hyprlock" },
+        .screens_off = .{ .after = 330 },
+    },
+    .autostart = .{
+        "until zig-wm idle; do sleep 1; done",
+    },
+
+The times are seconds without input. The loop starts it again after an error. `.after_sleep` is a command for
+the time when the computer wakes up.
+
+- The screen is locked before the computer sleeps. Sleep waits until River says that the screen is locked, but
+  systemd-logind waits only for 5 seconds unless `InhibitDelayMaxSec` is changed.
+  Until then, the command runs again every second.
+- The command for the lock screen can also run while the screen is locked already. hyprlock can deal with that.
+- Videos and calls keep the screen on. Applications ask for it with the Wayland protocol idle-inhibit, with
+  `org.freedesktop.ScreenSaver` on D-Bus, or with `systemd-inhibit`. Only one program can answer on D-Bus, so do
+  not run another one like hypridle at the same time.
+- `loginctl lock-session` locks the screen.
 
 ### Screen sharing
 

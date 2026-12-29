@@ -8,6 +8,7 @@
 const Ipc = @This();
 
 const std = @import("std");
+const wl = @import("wayland").client.wl;
 const linux = std.os.linux;
 
 const cfg = @import("config.zig");
@@ -17,13 +18,15 @@ const wm = &@import("main.zig").wm;
 
 const log = std.log.scoped(.ipc);
 
-pub const Topic = enum { workspaces, title, mode };
+pub const Topic = enum { workspaces, title, mode, lock };
 
 pub const Client = struct {
     fd: i32,
     buf: [4096]u8 = undefined,
     len: usize = 0,
     topic: ?Topic = null,
+    /// Nothing is sent until River has answered this.
+    sync: ?*wl.Callback = null,
     output: []const u8 = "",
     last: u64 = 0,
     closed: bool = false,
@@ -56,6 +59,16 @@ pub fn address(path: []const u8) !linux.sockaddr.un {
 
 fn check(rc: usize) !i32 {
     return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else error.SocketFailed;
+}
+
+/// For the other end: connect to the running window manager.
+pub fn connect(env: *const std.process.Environ.Map, flags: u32) !i32 {
+    var buf: [256]u8 = undefined;
+    const addr = try address(try socketPath(&buf, env));
+    const fd = try check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | flags, 0));
+    errdefer _ = linux.close(fd);
+    _ = try check(linux.connect(fd, &addr, @sizeOf(linux.sockaddr.un)));
+    return fd;
 }
 
 pub fn listen(ipc: *Ipc) !void {
@@ -112,11 +125,18 @@ fn handleLine(client: *Client, line: []const u8) void {
     const command = words.next() orelse "";
     if (std.mem.eql(u8, command, "watch")) {
         client.topic = std.meta.stringToEnum(Topic, words.next() orelse "") orelse {
-            reply(client, "error: the topic must be workspaces, title or mode\n");
+            reply(client, "error: the topic must be workspaces, title, mode or lock\n");
             client.closed = true;
             return;
         };
         client.output = words.next() orelse "";
+        if (client.topic == .lock) {
+            // `zig-wm idle` relies on the first answer before sleep. River tells the state in each manage
+            // sequence, but one which is on its way can be too old. Wait for one that starts after this.
+            client.sync = wm.display.sync() catch null;
+            if (client.sync) |sync| sync.setListener(*Ipc, handleSync, &wm.ipc) else client.closed = true;
+            return;
+        }
         return publishTo(client);
     }
     if (std.mem.eql(u8, command, "pick")) {
@@ -197,13 +217,21 @@ fn activateWindow(client: *Client, id: []const u8) void {
     reply(client, "error: there is no such window\n");
 }
 
+fn handleSync(callback: *wl.Callback, _: wl.Callback.Event, ipc: *Ipc) void {
+    for (ipc.clients.items) |client| if (client.sync == callback) {
+        client.sync = null;
+        wm.markDirty();
+    };
+    callback.destroy();
+}
+
 fn reply(client: *Client, text: []const u8) void {
     const rc = linux.sendto(client.fd, text.ptr, text.len, linux.MSG.NOSIGNAL, null, 0);
     if (linux.errno(rc) != .SUCCESS or rc != text.len) client.closed = true;
 }
 
 pub fn publish(ipc: *Ipc) void {
-    for (ipc.clients.items) |client| if (!client.closed and client.topic != null) publishTo(client);
+    for (ipc.clients.items) |client| if (!client.closed and client.topic != null and client.sync == null) publishTo(client);
 }
 
 /// A workspace which is shown or has windows.
@@ -237,6 +265,7 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(Wo
             if (wm.mode != 0) try w.writeAll(wm.modeName());
             return wm.modeName();
         },
+        .lock => return if (wm.locked) "locked" else "unlocked",
         .title => {
             const window = wm.focused orelse return "empty";
             const output = window.workspace.output orelse return "empty";
