@@ -89,6 +89,11 @@ Then add this module. Waybar does not expand `~` in the path:
 
 In the CSS, the buttons are `#workspaces button`, and those of visible workspaces have the class `active`.
 
+If a window on another workspace asks for attention, for example because a link was opened in it, that
+workspace has the class `urgent` until the window is visible. In the text of `zig-wm watch`, it is underlined.
+This needs a River that offers the protocol in `protocol/zigwm-attention-v1.xml`, because River 0.5.2 does
+not tell window managers about it.
+
 ### Idle and sleep
 
 `zig-wm idle` replaces programs like swayidle. It needs a lock screen, for example hyprlock or swaylock:

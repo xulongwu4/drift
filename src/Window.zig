@@ -39,6 +39,8 @@ minimized: bool = false,
 /// Order in which windows were minimized.
 minimize_serial: u32 = 0,
 hidden_by_show_desktop: bool = false,
+/// Order in which hidden windows have asked for attention, 0 for those which have not.
+attention_serial: u32 = 0,
 want_close: bool = false,
 /// A size was proposed and the window has not answered yet.
 awaiting: bool = false,

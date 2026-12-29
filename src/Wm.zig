@@ -10,6 +10,7 @@ const wayland = @import("wayland");
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const river = wayland.client.river;
+const zigwm = wayland.client.zigwm;
 
 const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
@@ -97,6 +98,7 @@ focused: ?*Window = null,
 focus_dirty: bool = true,
 stack_dirty: bool = false,
 minimize_counter: u32 = 0,
+attention_counter: u32 = 0,
 locked: bool = false,
 /// 0 is the default mode, others are an index into the configuration plus one.
 mode: usize = 0,
@@ -175,7 +177,10 @@ fn manage(w: *Wm) void {
     }
     for (w.windows.items) |window| if (window.new) window.setup();
     if (w.focused) |window| if (!window.visible()) w.refocus();
-    for (w.windows.items) |window| window.manage();
+    for (w.windows.items) |window| {
+        if (window.visible()) window.attention_serial = 0;
+        window.manage();
+    }
 
     w.switcher.manage();
     if (w.focus_dirty and w.seat.bound) {
@@ -403,6 +408,7 @@ fn showShared(w: *Wm, number: u8) void {
         output.workspace = ws;
         ws.setArea(output.usable);
     }
+    if (w.asking(number)) |window| return w.focusAndRaise(window);
     w.refocus();
     // Rather focus a window on another output than none.
     if (w.focused == null) for (w.recent.items) |window| {
@@ -427,7 +433,18 @@ fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
         output.workspace = ws;
         for (w.outputs.items) |o| if (o.workspace) |visible| visible.setArea(o.usable);
     }
+    if (w.asking(ws.number)) |window| return w.focusAndRaise(window);
     w.refocus();
+}
+
+/// The window on a workspace which was opened just now that has asked last for attention.
+fn asking(w: *Wm, number: u8) ?*Window {
+    var last: ?*Window = null;
+    for (w.windows.items) |window| {
+        if (window.attention_serial == 0 or window.workspace.number != number or !window.visible()) continue;
+        if (last == null or window.attention_serial > last.?.attention_serial) last = window;
+    }
+    return last;
 }
 
 /// The next workspace number which is not visible on another output.
@@ -534,6 +551,17 @@ pub fn refocus(w: *Wm) void {
     const ws = w.activeWorkspace();
     for (w.recent.items) |window| {
         if (!window.new and window.workspace == ws and window.visible()) return w.focusAndRaise(window);
+    }
+}
+
+/// Remember which hidden windows want to be activated instead of letting them take the focus.
+pub fn handleAttention(_: *zigwm.AttentionV1, event: zigwm.AttentionV1.Event, w: *Wm) void {
+    const identifier = std.mem.span(event.requested.identifier);
+    for (w.windows.items) |window| {
+        if (window.visible() or !std.mem.eql(u8, window.identifier orelse continue, identifier)) continue;
+        w.attention_counter += 1;
+        window.attention_serial = w.attention_counter;
+        w.markDirty();
     }
 }
 

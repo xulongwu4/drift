@@ -22,6 +22,7 @@ pub fn build(b: *std.Build) void {
     scanner.addCustomProtocol(b.path("protocol/river-libinput-config-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/wlr-output-management-unstable-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/wlr-output-power-management-unstable-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/zigwm-attention-v1.xml"));
 
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_shm", 1);
@@ -42,6 +43,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("river_libinput_config_v1", 2);
     scanner.generate("zwlr_output_manager_v1", 4);
     scanner.generate("zwlr_output_power_manager_v1", 1);
+    scanner.generate("zigwm_attention_v1", 1);
 
     const c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),

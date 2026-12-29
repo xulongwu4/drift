@@ -7,6 +7,7 @@ const wp = wayland.client.wp;
 const river = wayland.client.river;
 const zwlr = wayland.client.zwlr;
 const ext = wayland.client.ext;
+const zigwm = wayland.client.zigwm;
 
 const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
@@ -230,6 +231,7 @@ const Globals = struct {
     window_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
     output_sources: ?*ext.OutputImageCaptureSourceManagerV1 = null,
     copier: ?*ext.ImageCopyCaptureManagerV1 = null,
+    attention: ?*zigwm.AttentionV1 = null,
 };
 
 fn handleRegistry(registry: *wl.Registry, event: wl.Registry.Event, globals: *Globals) void {
@@ -290,6 +292,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     wm.listen();
     if (globals.output_manager) |manager| wm.displays.init(manager);
     if (globals.input_manager) |manager| wm.input.init(manager, globals.libinput);
+    if (globals.attention) |attention| attention.setListener(*Wm, Wm.handleAttention, &wm);
     wm.previews.init(globals.toplevels, globals.window_sources, globals.output_sources, globals.copier);
     try wm.switcher.init();
     try wm.nudge.init();

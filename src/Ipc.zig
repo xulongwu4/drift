@@ -234,8 +234,8 @@ pub fn publish(ipc: *Ipc) void {
     for (ipc.clients.items) |client| if (!client.closed and client.topic != null and client.sync == null) publishTo(client);
 }
 
-/// A workspace which is shown or has windows.
-const WorkspaceItem = struct { number: u8, active: bool };
+/// A workspace which is shown or has windows. It is urgent if one of them asks for attention.
+const WorkspaceItem = struct { number: u8, active: bool, urgent: bool };
 
 /// Send the state as JSON for a custom module of waybar. The plugin for waybar uses
 /// `workspaces` instead of `text`.
@@ -275,9 +275,13 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(Wo
         },
         .workspaces => {
             for (&wm.workspaces) |*ws| {
-                const used = for (wm.windows.items) |window| {
-                    if (window.workspace.number == ws.number) break true;
-                } else false;
+                var used = false;
+                var urgent = false;
+                for (wm.windows.items) |window| {
+                    if (window.workspace.number != ws.number) continue;
+                    used = true;
+                    if (window.attention_serial != 0) urgent = true;
+                }
                 var shown = false;
                 var here = false;
                 for (wm.outputs.items) |output| {
@@ -288,13 +292,15 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(Wo
                     } else if (output == wm.active_output) here = true;
                 }
                 if (!used and !shown) continue;
-                items.appendAssumeCapacity(.{ .number = ws.number, .active = here });
+                items.appendAssumeCapacity(.{ .number = ws.number, .active = here, .urgent = urgent });
                 if (w.end > 0) try w.writeAll("  ");
+                if (urgent) try w.writeAll("<u>");
                 if (here) {
                     try w.print("<span color='#{x:0>6}'><b>{d}</b></span>", .{ wm.config().switcher.accent, ws.number });
                 } else {
                     try w.print("{d}", .{ws.number});
                 }
+                if (urgent) try w.writeAll("</u>");
             }
             return "workspaces";
         },

@@ -156,32 +156,38 @@ fn read(bar: *Bar) !void {
         const state = try parse(bar.line.items[0..end]);
         for (bar.buttons, state) |button, s| {
             const style = c.gtk_widget_get_style_context(button);
-            if (s == .active) c.gtk_style_context_add_class(style, "active") else c.gtk_style_context_remove_class(style, "active");
-            c.gtk_widget_set_visible(button, @intFromBool(s != .hidden));
+            if (s.active) c.gtk_style_context_add_class(style, "active") else c.gtk_style_context_remove_class(style, "active");
+            if (s.urgent) c.gtk_style_context_add_class(style, "urgent") else c.gtk_style_context_remove_class(style, "urgent");
+            c.gtk_widget_set_visible(button, @intFromBool(s.shown));
         }
         bar.line.replaceRangeAssumeCapacity(0, end + 1, "");
     }
 }
 
-const State = enum { hidden, used, active };
+const State = struct { shown: bool = false, active: bool = false, urgent: bool = false };
 
 fn parse(line: []const u8) ![workspace_count]State {
-    const Message = struct { workspaces: []const struct { number: u8, active: bool } };
+    const Message = struct { workspaces: []const struct { number: u8, active: bool, urgent: bool = false } };
     const message = try std.json.parseFromSlice(Message, gpa, line, .{ .ignore_unknown_fields = true });
     defer message.deinit();
-    var state: [workspace_count]State = @splat(.hidden);
+    var state: [workspace_count]State = @splat(.{});
     for (message.value.workspaces) |ws| {
         if (ws.number == 0 or ws.number > state.len) return error.UnknownWorkspace;
-        state[ws.number - 1] = if (ws.active) .active else .used;
+        state[ws.number - 1] = .{ .shown = true, .active = ws.active, .urgent = ws.urgent };
     }
     return state;
 }
 
 test parse {
     const state = try parse(
-        \\{"text":"1  <b>3</b>","class":"workspaces","workspaces":[{"number":1,"active":false},{"number":3,"active":true}]}
+        \\{"text":"<u>1</u>  <b>3</b>","class":"workspaces","workspaces":[{"number":1,"active":false,"urgent":true},{"number":3,"active":true}]}
     );
-    try std.testing.expectEqualSlices(State, &.{ .used, .hidden, .active, .hidden }, state[0..4]);
+    try std.testing.expectEqualSlices(State, &.{
+        .{ .shown = true, .urgent = true },
+        .{},
+        .{ .shown = true, .active = true },
+        .{},
+    }, state[0..4]);
     try std.testing.expectError(error.UnknownWorkspace, parse(
         \\{"workspaces":[{"number":200,"active":false}]}
     ));
