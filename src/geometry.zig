@@ -106,6 +106,133 @@ pub fn placementRect(area: Rect, placement: Placement, gap: i32) Rect {
     };
 }
 
+/// Put windows next to each other in rows, as large as possible and roughly where they are now. Below each of
+/// them stays room for its title. The rectangles of the windows are replaced by the new ones.
+pub fn spread(gpa: std.mem.Allocator, windows: []Rect, area: Rect, gap: i32, title: i32) !void {
+    if (windows.len == 0) return;
+    const items = try gpa.alloc(Item, windows.len);
+    defer gpa.free(items);
+    for (items, windows) |*item, *window| {
+        // Small windows shrink less than large ones, otherwise nothing in them can be recognised.
+        const part = @min(1, float(window.h) / float(@max(1, area.h)));
+        item.* = .{ .window = window, .from = window.*, .weight = 1.5 - part / 2 };
+    }
+    std.mem.sort(Item, items, {}, Item.isAbove);
+
+    var best: f64 = 0;
+    var best_rows: usize = 1;
+    for (1..windows.len + 1) |rows| {
+        const scale = assignRows(items, rows, area, gap, title);
+        if (scale <= best) continue;
+        best = scale;
+        best_rows = rows;
+    }
+    _ = assignRows(items, best_rows, area, gap, title);
+
+    var height: i32 = -gap;
+    var rows: Rows = .{ .items = items };
+    while (rows.next()) |row| {
+        std.mem.sort(Item, row, {}, Item.isLeftOf);
+        var tallest: i32 = 0;
+        for (row) |item| {
+            const size = item.scaled(best);
+            item.window.* = size;
+            tallest = @max(tallest, size.h);
+        }
+        height += tallest + title + gap;
+    }
+    var y = area.y + @divTrunc(area.h - height, 2);
+    rows = .{ .items = items };
+    while (rows.next()) |row| {
+        var width: i32 = -gap;
+        var tallest: i32 = 0;
+        for (row) |item| {
+            width += item.window.w + gap;
+            tallest = @max(tallest, item.window.h);
+        }
+        var x = area.x + @divTrunc(area.w - width, 2);
+        for (row) |item| {
+            item.window.x = x;
+            item.window.y = y + @divTrunc(tallest - item.window.h, 2);
+            x += item.window.w + gap;
+        }
+        y += tallest + title + gap;
+    }
+}
+
+/// A window in `spread`.
+const Item = struct {
+    window: *Rect,
+    from: Rect,
+    weight: f64,
+    row: usize = 0,
+
+    fn isAbove(_: void, a: Item, b: Item) bool {
+        return a.from.centerY() < b.from.centerY();
+    }
+
+    fn isLeftOf(_: void, a: Item, b: Item) bool {
+        return a.from.centerX() < b.from.centerX();
+    }
+
+    /// Never larger than the window.
+    fn scaled(item: Item, scale: f64) Rect {
+        const factor = @min(1, item.weight * scale);
+        return .{
+            .w = @max(1, @as(i32, @intFromFloat(float(item.from.w) * factor))),
+            .h = @max(1, @as(i32, @intFromFloat(float(item.from.h) * factor))),
+        };
+    }
+};
+
+const Rows = struct {
+    items: []Item,
+
+    fn next(rows: *Rows) ?[]Item {
+        if (rows.items.len == 0) return null;
+        const end = for (rows.items, 0..) |item, i| {
+            if (item.row != rows.items[0].row) break i;
+        } else rows.items.len;
+        defer rows.items = rows.items[end..];
+        return rows.items[0..end];
+    }
+};
+
+/// Divide the windows, which are sorted from top to bottom, into rows of about the same width. Returns the scale at
+/// which they fit into the area.
+fn assignRows(items: []Item, count: usize, area: Rect, gap: i32, title: i32) f64 {
+    var total: f64 = 0;
+    for (items) |item| total += float(item.from.w) * item.weight;
+    const share = total / @as(f64, @floatFromInt(count));
+    var before: f64 = 0;
+    for (items) |*item| {
+        const width = float(item.from.w) * item.weight;
+        item.row = @min(count - 1, @as(usize, @intFromFloat((before + width / 2) / share)));
+        before += width;
+    }
+
+    var scale: f64 = 1;
+    var heights: f64 = 0;
+    var room = area.h + gap;
+    var rows: Rows = .{ .items = items };
+    while (rows.next()) |row| {
+        var width: f64 = 0;
+        var tallest: f64 = 0;
+        for (row) |item| {
+            width += float(item.from.w) * item.weight;
+            tallest = @max(tallest, float(item.from.h) * item.weight);
+        }
+        scale = @min(scale, float(area.w - gap * @as(i32, @intCast(row.len - 1))) / width);
+        heights += tallest;
+        room -= gap + title;
+    }
+    return @max(0.001, @min(scale, float(room) / heights));
+}
+
+fn float(value: i32) f64 {
+    return @floatFromInt(value);
+}
+
 /// The placement after pressing an arrow key. Null means minimize.
 pub fn nextPlacement(current: Placement, dir: Direction) ?Placement {
     return switch (dir) {
@@ -271,4 +398,55 @@ test "resize anchors the opposite edge" {
     const limited = resize(start, .{ .left = true }, 390, 0, .{ .min_w = 200 });
     try expectEqual(start.right(), limited.right());
     try expectEqual(200, limited.w);
+}
+
+fn testSpread(comptime n: usize, windows: [n]Rect, area: Rect) ![n]Rect {
+    var result = windows;
+    try spread(std.testing.allocator, &result, area, 20, 30);
+    for (result, 0..) |a, i| {
+        // Everything is inside of the area, with its title, and nothing overlaps.
+        try std.testing.expect(a.x >= area.x and a.right() <= area.right());
+        try std.testing.expect(a.y >= area.y and a.bottom() + 30 <= area.bottom());
+        try std.testing.expect(a.w <= windows[i].w and a.h <= windows[i].h);
+        for (result[0..i]) |b| {
+            const beside = a.x >= b.right() + 20 or b.x >= a.right() + 20;
+            const below = a.y >= b.bottom() + 50 or b.y >= a.bottom() + 50;
+            try std.testing.expect(beside or below);
+        }
+    }
+    return result;
+}
+
+test "spread windows are beside each other" {
+    const area: Rect = .{ .x = 1080, .y = 1440, .w = 2560, .h = 1200 };
+    // A single small window keeps its size.
+    const one = try testSpread(1, .{.{ .x = 1100, .y = 1500, .w = 400, .h = 300 }}, area);
+    try std.testing.expectEqual(Rect{ .x = 2160, .y = 1875, .w = 400, .h = 300 }, one[0]);
+
+    // The one on the right stays on the right, although it is the first.
+    const two = try testSpread(2, .{
+        .{ .x = 2400, .y = 1500, .w = 1200, .h = 1000 },
+        .{ .x = 1100, .y = 1500, .w = 1200, .h = 1000 },
+    }, area);
+    try std.testing.expect(two[1].right() < two[0].x);
+    try std.testing.expectEqual(two[0].y, two[1].y);
+
+    // Covered windows of the same place and size.
+    _ = try testSpread(9, @splat(.{ .x = 1100, .y = 1500, .w = 1300, .h = 1100 }), area);
+    // The wide window is above the others.
+    const three = try testSpread(3, .{
+        .{ .x = 1080, .y = 2000, .w = 1280, .h = 600 },
+        .{ .x = 2360, .y = 2000, .w = 1280, .h = 600 },
+        .{ .x = 1080, .y = 1440, .w = 2560, .h = 560 },
+    }, area);
+    try std.testing.expect(three[2].bottom() < three[0].y and three[0].right() < three[1].x);
+}
+
+test "windows are spread on a portrait output and in little room" {
+    const maximized: Rect = .{ .x = 0, .y = 28, .w = 1080, .h = 1892 };
+    const rects = try testSpread(4, @splat(maximized), .{ .x = 0, .y = 300, .w = 1080, .h = 1600 });
+    try std.testing.expect(rects[0].w > 300);
+    var many: [60]Rect = @splat(maximized);
+    try spread(std.testing.allocator, &many, .{ .w = 300, .h = 100 }, 20, 30);
+    for (many) |rect| try std.testing.expect(rect.w >= 1 and rect.h >= 1);
 }

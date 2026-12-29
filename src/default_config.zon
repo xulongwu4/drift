@@ -16,6 +16,7 @@
         .{ .key = "super+Tab", .do = .{ .switcher = .{ .scope = .workspace } } },
         .{ .key = "super+shift+Tab", .do = .{ .switcher = .{ .scope = .workspace, .step = .prev } } },
         .{ .key = "alt+grave", .do = .{ .switcher = .{ .scope = .app } } },
+        .{ .key = "super+a", .do = .overview },
 
         // Windows
         .{ .key = "super+q", .do = .close },

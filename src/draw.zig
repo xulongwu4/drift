@@ -129,15 +129,22 @@ pub const Canvas = struct {
     /// Scale an image to the box.
     pub fn image(canvas: *Canvas, source: *c.cairo_surface_t, box: Rect, radius: f64, opacity: f64) void {
         const cr = canvas.cr;
-        const w: f64 = @floatFromInt(c.cairo_image_surface_get_width(source));
-        const h: f64 = @floatFromInt(c.cairo_image_surface_get_height(source));
+        const w = c.cairo_image_surface_get_width(source);
+        const h = c.cairo_image_surface_get_height(source);
         if (w == 0 or h == 0) return;
+        // One pixel more or less does not matter, and without scaling this is many times faster.
+        const fits = @abs(box.w - w) <= 1 and @abs(box.h - h) <= 1;
+        const area: Rect = if (fits) .{ .x = box.x, .y = box.y, .w = w, .h = h } else box;
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
-        roundPath(cr, box, radius, 0);
+        roundPath(cr, area, radius, 0);
         c.cairo_clip(cr);
-        c.cairo_translate(cr, @floatFromInt(box.x), @floatFromInt(box.y));
-        c.cairo_scale(cr, @as(f64, @floatFromInt(box.w)) / w, @as(f64, @floatFromInt(box.h)) / h);
+        c.cairo_translate(cr, @floatFromInt(area.x), @floatFromInt(area.y));
+        c.cairo_scale(
+            cr,
+            @as(f64, @floatFromInt(area.w)) / @as(f64, @floatFromInt(w)),
+            @as(f64, @floatFromInt(area.h)) / @as(f64, @floatFromInt(h)),
+        );
         c.cairo_set_source_surface(cr, source, 0, 0);
         c.cairo_pattern_set_extend(c.cairo_get_source(cr), c.CAIRO_EXTEND_PAD);
         c.cairo_paint_with_alpha(cr, opacity);
@@ -150,9 +157,29 @@ pub const Canvas = struct {
 
     /// Text in the given box, around the position `center` if there is one.
     pub fn textAt(canvas: *Canvas, center: ?i32, string: []const u8, font: [:0]const u8, scale: f64, color: u32, x: i32, y: i32, w: i32, h: i32) void {
-        if (w <= 0) return;
-        const layout = c.pango_cairo_create_layout(canvas.cr) orelse return;
+        const layout = canvas.arrangeText(string, font, scale, w) orelse return;
         defer c.g_object_unref(layout);
+        var text_w: c_int = 0;
+        var text_h: c_int = 0;
+        c.pango_layout_get_pixel_size(layout, &text_w, &text_h);
+        const start = if (center) |position| centered(position, text_w, x, x + w) else x;
+        setColor(canvas.cr, color);
+        c.cairo_move_to(canvas.cr, @floatFromInt(start), @floatFromInt(y + @divTrunc(h - text_h, 2)));
+        c.pango_cairo_show_layout(canvas.cr, layout);
+    }
+
+    /// How much of the width `w` a text needs.
+    pub fn textWidth(canvas: *Canvas, string: []const u8, font: [:0]const u8, scale: f64, w: i32) i32 {
+        const layout = canvas.arrangeText(string, font, scale, w) orelse return 0;
+        defer c.g_object_unref(layout);
+        var text_w: c_int = 0;
+        c.pango_layout_get_pixel_size(layout, &text_w, null);
+        return text_w;
+    }
+
+    fn arrangeText(canvas: *Canvas, string: []const u8, font: [:0]const u8, scale: f64, w: i32) ?*c.PangoLayout {
+        if (w <= 0) return null;
+        const layout = c.pango_cairo_create_layout(canvas.cr) orelse return null;
         const description = c.pango_font_description_from_string(font.ptr);
         defer c.pango_font_description_free(description);
         const size: f64 = @floatFromInt(c.pango_font_description_get_size(description));
@@ -162,13 +189,7 @@ pub const Canvas = struct {
         c.pango_layout_set_ellipsize(layout, c.PANGO_ELLIPSIZE_END);
         c.pango_layout_set_width(layout, w * c.PANGO_SCALE);
         c.pango_layout_set_text(layout, string.ptr, @intCast(string.len));
-        var text_w: c_int = 0;
-        var text_h: c_int = 0;
-        c.pango_layout_get_pixel_size(layout, &text_w, &text_h);
-        const start = if (center) |position| centered(position, text_w, x, x + w) else x;
-        setColor(canvas.cr, color);
-        c.cairo_move_to(canvas.cr, @floatFromInt(start), @floatFromInt(y + @divTrunc(h - text_h, 2)));
-        c.pango_cairo_show_layout(canvas.cr, layout);
+        return layout;
     }
 
     pub fn commit(canvas: *Canvas, surface: *wl.Surface) void {
@@ -213,15 +234,35 @@ pub const Order = enum {
     }
 };
 
-/// Make a smaller copy of an image. Every new pixel is the average of the
+/// How many columns on the left and rows at the top of an image show nothing, up to a limit.
+pub fn emptyMargin(pixels: []const u8, w: i32, limit: [2]i32, order: Order) [2]i32 {
+    const names = @tagName(order);
+    const row_len = @as(usize, @intCast(w)) * names.len;
+    var left: usize = @intCast(limit[0]);
+    var top: usize = @intCast(limit[1]);
+    for (0..pixels.len / row_len) |y| {
+        if (left == 0 and y >= top) break;
+        const row = pixels[y * row_len ..][0..row_len];
+        const seen = if (y < top) row else row[0 .. left * names.len];
+        for (seen, 0..) |byte, i| if (byte != 0 and names[i % names.len] != 'x') {
+            left = @min(left, i / names.len);
+            top = @min(top, y);
+            break;
+        };
+    }
+    return .{ @intCast(left), @intCast(top) };
+}
+
+/// Make a smaller copy of a part of an image, which is `stride` bytes wide. Every new pixel is the average of the
 /// pixels which it covers.
-pub fn shrink(gpa: std.mem.Allocator, pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32, order: Order) !*c.cairo_surface_t {
+pub fn shrink(gpa: std.mem.Allocator, pixels: []const u8, stride: usize, part: Rect, to_w: i32, to_h: i32, order: Order) !*c.cairo_surface_t {
+    const start = @as(usize, @intCast(part.y)) * stride + @as(usize, @intCast(part.x)) * order.bytes();
     return switch (order) {
-        inline else => |known| shrinkFrom(known, gpa, pixels, w, h, to_w, to_h),
+        inline else => |known| shrinkFrom(known, gpa, pixels[start..], stride, part.w, part.h, to_w, to_h),
     };
 }
 
-fn shrinkFrom(comptime order: Order, gpa: std.mem.Allocator, pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32) !*c.cairo_surface_t {
+fn shrinkFrom(comptime order: Order, gpa: std.mem.Allocator, pixels: []const u8, from_stride: usize, w: i32, h: i32, to_w: i32, to_h: i32) !*c.cairo_surface_t {
     const names = @tagName(order);
     const blue = comptime std.mem.indexOfScalar(u8, names, 'b').?;
     const red = comptime std.mem.indexOfScalar(u8, names, 'r').?;
@@ -253,7 +294,7 @@ fn shrinkFrom(comptime order: Order, gpa: std.mem.Allocator, pixels: []const u8,
     const flat: []f32 = @ptrCast(sums);
     const height: usize = @intCast(h);
     for (0..height) |y| {
-        const row = pixels[y * flat.len ..][0..flat.len];
+        const row = pixels[y * from_stride ..][0..flat.len];
         const down: Share = .init(y, height, rows);
         addScaled(flat, row, down.first);
         if ((y + 1) * rows < (down.index + 1) * height) continue;
@@ -393,7 +434,8 @@ test "centred text makes room for what is beside it" {
 }
 
 fn testShrink(pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32, order: Order, expected: []const u32) !void {
-    const surface = try shrink(std.testing.allocator, pixels, w, h, to_w, to_h, order);
+    const from_stride = @as(usize, @intCast(w)) * order.bytes();
+    const surface = try shrink(std.testing.allocator, pixels, from_stride, .{ .w = w, .h = h }, to_w, to_h, order);
     defer c.cairo_surface_destroy(surface);
     const stride: usize = @intCast(@divExact(c.cairo_image_surface_get_stride(surface), 4));
     const data: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface).?));
@@ -421,4 +463,18 @@ test "a smaller image has the channels in the order of cairo" {
     try testShrink(&.{ 1, 2, 3, 128 }, 1, 1, 1, 1, .rgba, &.{0x80010203});
     try testShrink(&.{ 1, 2, 3, 0 }, 1, 1, 1, 1, .rgbx, &.{0xff010203});
     try testShrink(&.{ 1, 2, 3 }, 1, 1, 1, 1, .rgb, &.{0xff010203});
+}
+
+test "a part of an image without its empty margin" {
+    // Two empty columns and one empty row, the unused byte does not count.
+    const x: [4]u8 = .{ 0, 0, 0, 255 };
+    const p: [4]u8 = .{ 10, 20, 30, 255 };
+    const pixels = x ++ x ++ x ++ x ++ x ++ x ++ x ++ p ++ x ++ x ++ p ++ p;
+    try std.testing.expectEqual([2]i32{ 2, 1 }, emptyMargin(&pixels, 4, .{ 3, 2 }, .bgrx));
+    try std.testing.expectEqual([2]i32{ 1, 1 }, emptyMargin(&pixels, 4, .{ 1, 1 }, .bgrx));
+    try std.testing.expectEqual([2]i32{ 0, 0 }, emptyMargin(&pixels, 4, .{ 3, 2 }, .bgra));
+
+    const surface = try shrink(std.testing.allocator, &pixels, 16, .{ .x = 2, .y = 2, .w = 2, .h = 1 }, 1, 1, .bgrx);
+    defer c.cairo_surface_destroy(surface);
+    try std.testing.expectEqualSlices(u8, &p, c.cairo_image_surface_get_data(surface)[0..4]);
 }

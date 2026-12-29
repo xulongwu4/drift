@@ -166,6 +166,7 @@ arrow keys and Return, or click. Escape cancels.
 | Key | Action |
 | --- | --- |
 | Alt+Tab, Super+Tab, Alt+grave | Switch between all windows, those of the workspace, those of the application |
+| Super+a | Show all windows of the workspace next to each other |
 | Super+n, Super+Shift+n | Minimize, restore |
 | Super+Return, Super+r | Terminal, launcher |
 | Super+w, then f | Maximize |
@@ -178,6 +179,18 @@ arrow keys and Return, or click. Escape cancels.
 | Super+t, Super+Shift+t | Keep the window on top, on all workspaces |
 | Super+Escape, Super+Shift+e | Reload the configuration, log out |
 | Super+left/right mouse button | Move, resize |
+
+### The overview
+
+Super+a shows pictures of all windows of the workspace on every monitor, and above them small versions of the
+workspaces.
+
+- Click a window to go to it, or use the arrow keys and Return. Escape goes back.
+- Type a part of a title or of the name of an application to see only those windows. The field is on the monitor with
+  the pointer, but it is for all monitors.
+- Drag a window onto a workspace or onto another monitor to move it there.
+- Click a workspace to see its windows. Click beside the windows to open it.
+- Middle click a window to close it, or press Delete.
 
 ## Test
 

@@ -193,6 +193,7 @@ pub fn pick(s: *Switcher, client: *Ipc.Client, outputs: bool, windows: bool) voi
 }
 
 fn start(s: *Switcher, mods: cfg.Modifiers) void {
+    wm.overview.finish();
     s.open = true;
     s.output = wm.active_output;
     s.mods = mods;
@@ -333,7 +334,7 @@ pub fn pictureSize(w: i32, h: i32) Rect {
 }
 
 /// The largest size with the same proportions, but never more than the original.
-fn shrinkInto(w: i32, h: i32, max_w: i32, max_h: i32) Rect {
+pub fn shrinkInto(w: i32, h: i32, max_w: i32, max_h: i32) Rect {
     if (w <= 0 or h <= 0) return .{};
     const width: f64 = @floatFromInt(w);
     const height: f64 = @floatFromInt(h);

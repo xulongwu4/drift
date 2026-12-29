@@ -312,6 +312,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     if (globals.attention) |attention| attention.setListener(*Wm, Wm.handleAttention, &wm);
     wm.previews.init(globals.toplevels, globals.window_sources, globals.output_sources, globals.copier);
     try wm.switcher.init();
+    try wm.overview.init();
     try wm.nudge.init();
     wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
     wm.applyConfig();
@@ -396,9 +397,17 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
         fds.clearRetainingCapacity();
         const out: i16 = if (blocked) posix.POLL.OUT else 0;
         try fds.append(wm.gpa, .{ .fd = display.getFd(), .events = posix.POLL.IN | out, .revents = 0 });
-        for ([_]i32{ watcher, wm.seat.timer, wm.ipc.fd, wm.switcher.timer, settings_watcher, button_layout, wm.nudge.timer }) |fd| {
-            try fds.append(wm.gpa, .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 });
-        }
+        const others = [_]i32{
+            watcher,
+            wm.seat.timer,
+            wm.ipc.fd,
+            wm.switcher.timer,
+            settings_watcher,
+            button_layout,
+            wm.nudge.timer,
+            wm.overview.timer,
+        };
+        for (others) |fd| try fds.append(wm.gpa, .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 });
         const clients = wm.ipc.clients.items;
         for (clients) |client| try fds.append(wm.gpa, .{ .fd = client.fd, .events = posix.POLL.IN, .revents = 0 });
         _ = posix.poll(fds.items, -1) catch |err| {
@@ -421,10 +430,11 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
             }
         }
         if (fds.items[2].revents != 0) wm.seat.handleTimer();
-        for (clients, fds.items[8..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
+        for (clients, fds.items[1 + others.len ..]) |client, fd| if (fd.revents != 0) Ipc.receive(client);
         if (fds.items[3].revents != 0) wm.ipc.accept();
         if (fds.items[4].revents != 0) wm.switcher.handleTimer();
         if (fds.items[7].revents != 0) wm.nudge.handleTimer();
+        if (fds.items[8].revents != 0) wm.overview.handleTimer();
         if (fds.items[6].revents != 0) {
             useButtonLayout(button_layout);
             _ = linux.close(button_layout);

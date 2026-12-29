@@ -222,6 +222,8 @@ pub const Action = union(enum) {
     /// Minimize all windows of the active workspace, or bring them back.
     show_desktop,
     switcher: SwitcherAction,
+    /// Show all windows of the workspace next to each other, or go back.
+    overview,
     /// "default" returns to the normal key bindings.
     mode: []const u8,
     reload,

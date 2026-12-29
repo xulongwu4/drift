@@ -142,9 +142,14 @@ pub fn frame(window: *const Window) geometry.Frame {
 /// Where the content of the window should be. The workspace must be visible.
 fn target(window: *const Window) Rect {
     const output = window.workspace.output.?;
-    if (window.fullscreen) return output.rect;
+    return if (window.fullscreen) output.rect else window.place(output.usable);
+}
+
+/// Where the window is on an output with this usable area.
+pub fn place(window: *const Window, area: Rect) Rect {
+    if (window.fullscreen) return area;
     if (window.placement == .floating) return window.float;
-    return window.frame().content(geometry.placementRect(output.usable, window.placement, wm.config().gaps));
+    return window.frame().content(geometry.placementRect(area, window.placement, wm.config().gaps));
 }
 
 pub fn currentRect(window: *const Window) Rect {
@@ -269,7 +274,8 @@ pub fn manage(window: *Window) void {
 
     // River shows a fullscreen window above all others, so the window leaves
     // fullscreen for as long as another window is raised above it.
-    const fullscreen = if (window.fullscreen and !window.minimized and wm.topWindow(window.workspace) == window) output else null;
+    const on_top = !window.minimized and !wm.overview.shown and wm.topWindow(window.workspace) == window;
+    const fullscreen = if (window.fullscreen and on_top) output else null;
     if (window.sent.fullscreen != fullscreen) {
         if (fullscreen) |o| window.obj.fullscreen(o.obj) else window.obj.exitFullscreen();
         window.sent.fullscreen = fullscreen;
@@ -313,7 +319,7 @@ fn propose(window: *Window, size: [2]i32) void {
 
 /// Send rendering state. Must be called during a render sequence.
 pub fn render(window: *Window) void {
-    const show = window.visible();
+    const show = window.visible() and !wm.overview.shown;
     if (window.sent.visible != show) {
         if (show) window.obj.show() else window.obj.hide();
         window.sent.visible = show;

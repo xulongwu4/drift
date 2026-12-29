@@ -1,4 +1,4 @@
-//! Small pictures of windows and outputs, taken while the switcher is open. The
+//! Small pictures of windows and outputs, taken while the switcher or the overview is open. The
 //! last picture stays with the window, so that it can be shown at once next time.
 const Previews = @This();
 
@@ -9,6 +9,7 @@ const wl = wayland.client.wl;
 const ext = wayland.client.ext;
 
 const draw = @import("draw.zig");
+const Rect = @import("geometry.zig").Rect;
 const Output = @import("Output.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
@@ -73,13 +74,37 @@ fn handleList(_: *ext.ForeignToplevelListV1, event: ext.ForeignToplevelListV1.Ev
 }
 
 pub fn start(p: *Previews, items: []const Switcher.Item) void {
-    for (items) |item| {
-        const capture = p.open(item) catch |err| {
-            log.err("no preview: {t}", .{err});
-            continue;
-        } orelse continue;
-        p.captures.append(wm.gpa, capture) catch Wm.oom();
-    }
+    for (items) |item| p.include(item);
+}
+
+/// Take pictures of this one as well.
+pub fn include(p: *Previews, item: Switcher.Item) void {
+    if (p.captureOf(item) != null) return;
+    const capture = p.open(item) catch |err| {
+        log.err("no preview: {t}", .{err});
+        return;
+    } orelse return;
+    p.captures.append(wm.gpa, capture) catch Wm.oom();
+}
+
+fn captureOf(p: *Previews, item: Switcher.Item) ?*Capture {
+    for (p.captures.items) |capture| if (std.meta.eql(capture.item, item)) return capture;
+    return null;
+}
+
+/// Pictures have the size of those in the switcher until this is called.
+pub fn setSize(p: *Previews, item: Switcher.Item, w: i32, h: i32) void {
+    const capture = p.captureOf(item) orelse return;
+    const size: [2]i32 = .{ w, h };
+    if (capture.size) |old| if (std.meta.eql(old, size)) return;
+    capture.size = size;
+    // A window that does not change gives no new picture.
+    if (capture.taken) capture.keep() catch |err| log.err("no preview: {t}", .{err});
+}
+
+/// There was a picture since `start`, or there will be none.
+pub fn isTaken(p: *Previews, item: Switcher.Item) bool {
+    return if (p.captureOf(item)) |capture| capture.taken else true;
 }
 
 fn open(p: *Previews, item: Switcher.Item) !?*Capture {
@@ -159,6 +184,8 @@ const Capture = struct {
     transform: wl.Output.Transform = .normal,
     /// There was a picture since the switcher was opened.
     taken: bool = false,
+    /// Largest width and height of the picture, if it is not for the switcher.
+    size: ?[2]i32 = null,
 
     const Buffer = struct { obj: *wl.Buffer, shared: draw.Shared, w: i32, h: i32 };
 
@@ -227,21 +254,45 @@ const Capture = struct {
         self.frame = null;
     }
 
+    /// The picture is larger than the window if the program has surfaces outside of it. Firefox always has
+    /// an invisible one.
+    fn visiblePart(self: *const Capture, buffer: Buffer, order: draw.Order) Rect {
+        const whole: Rect = .{ .w = buffer.w, .h = buffer.h };
+        if (self.item != .window) return whole;
+        const window = self.item.window;
+        const w = if (window.w > 0) @min(buffer.w, window.w) else buffer.w;
+        const h = if (window.h > 0) @min(buffer.h, window.h) else buffer.h;
+        if (w == buffer.w and h == buffer.h) return whole;
+        const margin = draw.emptyMargin(buffer.shared.memory, buffer.w, .{ buffer.w - w, buffer.h - h }, order);
+        return .{ .x = margin[0], .y = margin[1], .w = w, .h = h };
+    }
+
     fn keep(self: *Capture) !void {
-        const buffer = self.buffer.?;
+        const buffer = self.buffer orelse return;
         const sideways = draw.isSideways(self.transform);
-        const box = if (sideways) Switcher.pictureSize(buffer.h, buffer.w) else Switcher.pictureSize(buffer.w, buffer.h);
-        const w, const h = if (sideways) .{ box.h, box.w } else .{ box.w, box.h };
         const order = byteOrder(self.format orelse return).?;
-        const small = try draw.shrink(wm.gpa, buffer.shared.memory, buffer.w, buffer.h, w, h, order);
+        const part = self.visiblePart(buffer, order);
+        const part_w, const part_h = if (sideways) .{ part.h, part.w } else .{ part.w, part.h };
+        const box = if (self.size) |size|
+            Switcher.shrinkInto(part_w, part_h, size[0], size[1])
+        else
+            Switcher.pictureSize(part_w, part_h);
+        const w, const h = if (sideways) .{ box.h, box.w } else .{ box.w, box.h };
+        const stride = @as(usize, @intCast(buffer.w)) * order.bytes();
+        const small = try draw.shrink(wm.gpa, buffer.shared.memory, stride, part, w, h, order);
         defer c.cairo_surface_destroy(small);
         const picture = try draw.upright(small, self.transform);
         const place = switch (self.item) {
-            inline else => |owner| &owner.picture,
+            .window => |window| &window.picture,
+            .output => |output| if (wm.overview.open) &output.wallpaper else &output.picture,
         };
         if (place.*) |old| c.cairo_surface_destroy(old);
         place.* = picture;
         self.taken = true;
         if (wm.switcher.shown) wm.markDirty();
+        switch (self.item) {
+            .window => |window| wm.overview.pictureChanged(window),
+            .output => if (wm.overview.open) wm.markDirty(),
+        }
     }
 };

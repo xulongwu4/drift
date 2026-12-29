@@ -994,7 +994,8 @@ fn drawCover(gpa: std.mem.Allocator, canvas: *draw.Canvas, image: *c.cairo_surfa
     if (box.w > w or box.h > h or stride != w * 4) return canvas.image(image, box, 0, 1);
     const pixels = c.cairo_image_surface_get_data(image)[0..@intCast(stride * h)];
     const opaque_image = c.cairo_image_surface_get_format(image) == c.CAIRO_FORMAT_RGB24;
-    const small = try draw.shrink(gpa, pixels, w, h, box.w, box.h, if (opaque_image) .bgrx else .bgra);
+    const whole: Rect = .{ .w = w, .h = h };
+    const small = try draw.shrink(gpa, pixels, @intCast(stride), whole, box.w, box.h, if (opaque_image) .bgrx else .bgra);
     defer c.cairo_surface_destroy(small);
     c.cairo_set_source_surface(canvas.cr, small, @floatFromInt(box.x), @floatFromInt(box.y));
     c.cairo_paint(canvas.cr);

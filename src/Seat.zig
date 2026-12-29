@@ -15,6 +15,7 @@ const Edges = geometry.Edges;
 const Rect = geometry.Rect;
 const Decoration = @import("Decoration.zig");
 const Output = @import("Output.zig");
+const Overview = @import("Overview.zig");
 const Window = @import("Window.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
@@ -26,6 +27,7 @@ const double_click_ms = 400;
 pub const Target = union(enum) {
     titlebar: *Window,
     handle: *Window,
+    overview: *Overview.Screen,
     switcher,
     desktop,
 };
@@ -179,14 +181,15 @@ pub fn manageBindings(seat: *Seat) void {
     for (seat.bindings) |*binding| {
         const enable = binding.mode == wm.mode and
             (!wm.locked or binding.bind.locked) and
-            (!wm.switcher.open or binding.bind.do == .switcher);
+            (!wm.switcher.open or binding.bind.do == .switcher) and
+            (!wm.overview.open or binding.bind.locked or Overview.accepts(binding.bind.do));
         if (enable == binding.enabled) continue;
         if (enable) binding.obj.enable() else binding.obj.disable();
         binding.enabled = enable;
     }
     for ([_]*?PointerBinding{ &seat.move_binding, &seat.resize_binding }) |optional| {
         const binding = &(optional.* orelse continue);
-        const enable = !wm.locked and !wm.switcher.open;
+        const enable = !wm.locked and !wm.switcher.open and !wm.overview.open;
         if (enable == binding.enabled) continue;
         if (enable) binding.obj.enable() else binding.obj.disable();
         binding.enabled = enable;
@@ -258,7 +261,7 @@ fn handleEvent(_: *river.SeatV1, event: river.SeatV1.Event, seat: *Seat) void {
         .wl_seat => |args| seat.bindPointer(args.name) catch |err| std.process.fatal("wl_seat: {t}", .{err}),
         .pointer_enter => |args| {
             seat.hovered = Window.from(args.window);
-            seat.entered = true;
+            seat.entered = !wm.overview.closed;
         },
         .pointer_leave => seat.hovered = null,
         .pointer_position => |args| seat.pointerMoved(args.x, args.y),
@@ -292,7 +295,7 @@ fn pointerMoved(seat: *Seat, x: i32, y: i32) void {
     // Windows which appear under a resting pointer do not take the focus, because
     // this event is only sent if the pointer moved. Motion inside of a window does
     // not take it either: River reports it late, with the next change of any kind.
-    const busy = seat.op != null or seat.layer_focus or wm.switcher.open;
+    const busy = seat.op != null or seat.layer_focus or wm.switcher.open or wm.overview.open;
     if (wm.config().focus_follows_mouse and seat.entered and !busy) {
         if (seat.hovered) |window| if (window != wm.focused and window.visible()) wm.focus(window);
     }
@@ -312,7 +315,7 @@ pub fn forgetWindow(seat: *Seat, window: *Window) void {
         .titlebar, .handle => |w| if (w == window) {
             seat.target = null;
         },
-        .switcher, .desktop => {},
+        .overview, .switcher, .desktop => {},
     };
     if (seat.op) |*op| if (op.window == window) {
         op.released = true;
@@ -466,6 +469,7 @@ fn handleWlSeat(wl_seat: *wl.Seat, event: wl.Seat.Event, seat: *Seat) void {
         .capabilities => |args| args.capabilities,
         .name => return,
     };
+    wm.overview.setKeyboard(if (capabilities.keyboard) wl_seat else null);
     if (capabilities.pointer == (seat.pointer != null)) return;
     if (capabilities.pointer) {
         const pointer = wl_seat.getPointer() catch Wm.oom();
@@ -519,6 +523,10 @@ fn handlePointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, seat: *Seat) void
             seat.serial = args.serial;
             if (args.state == .pressed) {
                 if (args.button == c.BTN_LEFT) seat.press(args.time);
+                if (args.button == c.BTN_MIDDLE) if (seat.target) |target| switch (target.*) {
+                    .overview => |screen| wm.overview.pressMiddle(screen, seat.target_x, seat.target_y),
+                    else => {},
+                };
             } else {
                 seat.release(args.button);
             }
@@ -545,6 +553,10 @@ fn updateHover(seat: *Seat, moved: bool) void {
         },
         .handle => |window| if (window.decoration) |d| {
             seat.setCursor(edgeCursor(d.edgesAt(seat.target_x, seat.target_y)));
+        },
+        .overview => |screen| {
+            wm.overview.motion(screen, seat.target_x, seat.target_y, moved);
+            seat.setCursor(if (wm.overview.drag != null) .grabbing else .default);
         },
         .switcher => {
             seat.setCursor(.default);
@@ -575,6 +587,7 @@ fn press(seat: *Seat, time: u32) void {
             wm.focusAndRaise(window);
             seat.beginResize(window, d.edgesAt(seat.target_x, seat.target_y));
         },
+        .overview => |screen| wm.overview.press(screen, seat.target_x, seat.target_y),
         .switcher => {
             wm.switcher.click(seat.target_x, seat.target_y);
             wm.markDirty();
@@ -589,6 +602,7 @@ fn release(seat: *Seat, button: u32) void {
         wm.markDirty();
     }
     if (button != c.BTN_LEFT) return;
+    wm.overview.release();
     const pressed = seat.pressed_button orelse return;
     seat.pressed_button = null;
     const target = seat.target orelse return;

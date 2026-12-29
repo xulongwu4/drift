@@ -26,6 +26,7 @@ const Output = @import("Output.zig");
 const Previews = @import("Previews.zig");
 const Seat = @import("Seat.zig");
 const Shadow = @import("Shadow.zig");
+const Overview = @import("Overview.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
 
@@ -105,6 +106,7 @@ mode: usize = 0,
 
 seat: Seat = .{},
 switcher: Switcher = .{},
+overview: Overview = .{},
 previews: Previews = .{},
 nudge: Nudge = .{},
 icons: Icons = .{},
@@ -151,6 +153,7 @@ fn handleEvent(_: *river.WindowManagerV1, event: river.WindowManagerV1.Event, w:
             w.mode = 0;
             w.seat.stopRepeat();
             w.switcher.finish(false);
+            w.overview.finish();
         },
         .session_unlocked => {
             w.locked = false;
@@ -181,6 +184,7 @@ fn manage(w: *Wm) void {
     for (w.windows.items) |window| if (window.new) window.setup();
     w.carryPinned();
     if (w.focused) |window| if (!window.visible()) w.refocus();
+    w.overview.manage();
     for (w.windows.items) |window| {
         if (window.visible()) window.attention_serial = 0;
         window.manage();
@@ -189,7 +193,7 @@ fn manage(w: *Wm) void {
     w.switcher.manage();
     if (w.focus_dirty and w.seat.bound) {
         w.focus_dirty = false;
-        if (w.switcher.shellSurface()) |shell_surface| {
+        if (w.overview.shellSurface() orelse w.switcher.shellSurface()) |shell_surface| {
             w.seat.obj.focusShellSurface(shell_surface);
         } else if (w.focused) |window| {
             w.seat.obj.focusWindow(window.obj);
@@ -199,6 +203,7 @@ fn manage(w: *Wm) void {
     }
     w.seat.manageBindings();
     w.seat.entered = false;
+    w.overview.closed = false;
     if (w.active_output) |output| if (w.default_output != output) {
         output.layer_shell.setDefault();
         w.default_output = output;
@@ -221,6 +226,7 @@ fn render(w: *Wm) void {
         };
         w.stack_dirty = false;
     }
+    w.overview.render() catch |err| log.err("failed to draw the overview: {t}", .{err});
     w.switcher.render() catch |err| log.err("failed to draw the switcher: {t}", .{err});
     w.nudge.render() catch |err| log.err("failed to redraw the shared output: {t}", .{err});
     w.obj.renderFinish();
@@ -386,6 +392,7 @@ pub fn removeOutput(w: *Wm, output: *Output) void {
     w.evacuate(output);
     w.seat.forgetOutput(output);
     w.switcher.forget(.{ .output = output });
+    w.overview.forgetOutput();
     w.nudge.forget(output);
     output.destroy();
 }
@@ -424,7 +431,7 @@ fn showShared(w: *Wm, number: u8) void {
 
 /// Show a workspace on an output, or on all of them if the workspaces are shared.
 /// If it is visible elsewhere, the two outputs swap.
-fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
+pub fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
     w.active_output = output;
     if (w.shared()) return w.showShared(ws.number);
     if (ws.output != output) {
@@ -484,7 +491,7 @@ pub fn moveToWorkspace(w: *Wm, window: *Window, ws: *Workspace) void {
 
 /// Bring the windows which are pinned everywhere to the workspace that was opened. They count as raised
 /// before all others, so that a fullscreen window there still covers them.
-fn carryPinned(w: *Wm) void {
+pub fn carryPinned(w: *Wm) void {
     const active = w.active_output orelse return;
     var carried = false;
     var i = w.stack.items.len;
@@ -513,6 +520,7 @@ pub fn removeWindow(w: *Wm, window: *Window) void {
     };
     w.seat.forgetWindow(window);
     w.switcher.forget(.{ .window = window });
+    w.overview.forgetWindow(window);
     if (w.focused == window) w.refocus();
     window.destroy();
 }
@@ -648,6 +656,7 @@ fn focusTowards(w: *Wm, dir: Direction) void {
 // Actions
 
 pub fn run(w: *Wm, action: cfg.Action, mods: cfg.Modifiers) void {
+    if (w.overview.open and w.overview.run(action)) return;
     switch (action) {
         .spawn => |command| w.spawn(command),
         .restore => w.restoreLast(),
@@ -662,6 +671,7 @@ pub fn run(w: *Wm, action: cfg.Action, mods: cfg.Modifiers) void {
         .workspace_to_output => |dir| if (!w.shared()) if (w.outputTowards(dir)) |output| w.showWorkspace(w.activeWorkspace(), output),
         .show_desktop => w.showDesktop(),
         .switcher => |s| w.switcher.step(s, mods),
+        .overview => w.overview.start(),
         .mode => |name| w.mode = if (cfg.findMode(w.config(), name)) |i| i + 1 else 0,
         .reload => w.reload_requested = true,
         .quit => w.obj.exitSession(),
@@ -722,6 +732,8 @@ pub fn spawnArgv(w: *Wm, argv: []const []const u8) void {
 pub fn setConfig(w: *Wm, loaded: cfg.Loaded) void {
     w.seat.dropBindings();
     w.switcher.finish(false);
+    w.overview.finish();
+    for (w.outputs.items) |output| output.dropWallpaper();
     const workspaces = w.config().workspaces;
     w.loaded.deinit();
     w.loaded = loaded;
