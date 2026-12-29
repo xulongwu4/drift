@@ -14,6 +14,7 @@ const cfg = @import("config.zig");
 const Idle = @import("Idle.zig");
 const Ipc = @import("Ipc.zig");
 const Lock = @import("Lock.zig");
+const Stage = @import("Stage.zig");
 const Wm = @import("Wm.zig");
 
 pub var wm: Wm = undefined;
@@ -317,6 +318,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     wm.previews.init(globals.toplevels, globals.window_sources, globals.output_sources, globals.copier);
     try wm.switcher.init();
     try wm.overview.init();
+    try Stage.initTimer();
     try wm.nudge.init();
     wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
     wm.applyConfig();
@@ -410,6 +412,7 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
             button_layout,
             wm.nudge.timer,
             wm.overview.timer,
+            wm.stage_timer,
         };
         for (others) |fd| try fds.append(wm.gpa, .{ .fd = fd, .events = posix.POLL.IN, .revents = 0 });
         const clients = wm.ipc.clients.items;
@@ -439,6 +442,7 @@ fn loop(display: *wl.Display, watcher: i32, settings_watcher: i32) !void {
         if (fds.items[4].revents != 0) wm.switcher.handleTimer();
         if (fds.items[7].revents != 0) wm.nudge.handleTimer();
         if (fds.items[8].revents != 0) wm.overview.handleTimer();
+        if (fds.items[9].revents != 0) Stage.handleTimer();
         if (fds.items[6].revents != 0) {
             useButtonLayout(button_layout);
             _ = linux.close(button_layout);

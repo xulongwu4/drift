@@ -26,6 +26,7 @@ const Output = @import("Output.zig");
 const Previews = @import("Previews.zig");
 const Seat = @import("Seat.zig");
 const Shadow = @import("Shadow.zig");
+const Stage = @import("Stage.zig");
 const Overview = @import("Overview.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
@@ -76,7 +77,7 @@ subcompositor: *wl.Subcompositor,
 shm: *wl.Shm,
 viewporter: *wp.Viewporter,
 single_pixel: *wp.SinglePixelBufferManagerV1,
-/// The compositor can lack this, then the overview appears without an animation.
+/// The compositor can lack this, then there are no animations with pictures.
 alpha_modifier: ?*wp.AlphaModifierV1,
 cursor_shape: ?*wp.CursorShapeManagerV1,
 registry: *wl.Registry,
@@ -110,6 +111,7 @@ mode: usize = 0,
 seat: Seat = .{},
 switcher: Switcher = .{},
 overview: Overview = .{},
+stage_timer: i32 = -1,
 previews: Previews = .{},
 nudge: Nudge = .{},
 icons: Icons = .{},
@@ -157,6 +159,7 @@ fn handleEvent(_: *river.WindowManagerV1, event: river.WindowManagerV1.Event, w:
             w.seat.stopRepeat();
             w.switcher.finish(false);
             w.overview.finish();
+            Stage.finishAll();
         },
         .session_unlocked => {
             w.locked = false;
@@ -229,6 +232,7 @@ fn render(w: *Wm) void {
         };
         w.stack_dirty = false;
     }
+    for (w.outputs.items) |output| if (output.stage) |stage| stage.render();
     w.overview.render() catch |err| log.err("failed to draw the overview: {t}", .{err});
     w.switcher.render() catch |err| log.err("failed to draw the switcher: {t}", .{err});
     w.nudge.render() catch |err| log.err("failed to redraw the shared output: {t}", .{err});
@@ -423,6 +427,7 @@ fn showShared(w: *Wm, number: u8) void {
         ws.output = output;
         output.workspace = ws;
         ws.setArea(output.usable);
+        Stage.slideTo(output, previous, ws);
     }
     if (w.asking(number)) |window| return w.focusAndRaise(window);
     w.refocus();
@@ -439,6 +444,7 @@ pub fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
     if (w.shared()) return w.showShared(ws.number);
     if (ws.output != output) {
         const previous = output.workspace;
+        const elsewhere = ws.output != null;
         if (ws.output) |other| {
             other.workspace = previous;
             if (previous) |p| p.output = other;
@@ -448,6 +454,7 @@ pub fn showWorkspace(w: *Wm, ws: *Workspace, output: *Output) void {
         ws.output = output;
         output.workspace = ws;
         for (w.outputs.items) |o| if (o.workspace) |visible| visible.setArea(o.usable);
+        if (!elsewhere) if (previous) |p| Stage.slideTo(output, p, ws);
     }
     if (w.asking(ws.number)) |window| return w.focusAndRaise(window);
     w.refocus();
@@ -524,6 +531,7 @@ pub fn removeWindow(w: *Wm, window: *Window) void {
     w.seat.forgetWindow(window);
     w.switcher.forget(.{ .window = window });
     w.overview.forgetWindow(window);
+    if (window.effect) |effect| effect.windowClosed();
     if (w.focused == window) w.refocus();
     window.destroy();
 }
@@ -738,6 +746,7 @@ pub fn setConfig(w: *Wm, loaded: cfg.Loaded) void {
     w.seat.dropBindings();
     w.switcher.finish(false);
     w.overview.finish();
+    Stage.finishAll();
     for (w.outputs.items) |output| output.dropWallpaper();
     const workspaces = w.config().workspaces;
     w.loaded.deinit();

@@ -20,6 +20,7 @@ const Rect = geometry.Rect;
 const Output = @import("Output.zig");
 const Picture = @import("Picture.zig");
 const Seat = @import("Seat.zig");
+const Stage = @import("Stage.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
 const Wm = @import("Wm.zig");
@@ -43,8 +44,6 @@ const drag_threshold = 8;
 /// The overview appears when there are pictures of all windows, or after this time. Later this is the time
 /// between two pictures of a window.
 const interval_ms = 120;
-/// How long the pictures take to their places.
-const glide_ms = 220;
 /// So many intervals after its start, an animation ends even if River draws nothing.
 const glide_intervals = 5;
 
@@ -217,7 +216,7 @@ pub const Screen = struct {
         const glide = &screen.glide.?;
         const time = event.done.callback_data;
         if (glide.start == null) glide.start = time;
-        screen.advance(@as(f64, @floatFromInt(time -% glide.start.?)) / glide_ms) catch |err| {
+        screen.advance(@as(f64, @floatFromInt(time -% glide.start.?)) / Picture.glide_ms) catch |err| {
             log.err("{t}", .{err});
             wm.overview.finish();
         };
@@ -227,7 +226,7 @@ pub const Screen = struct {
     fn advance(screen: *Screen, time: f64) !void {
         if (time >= 1) return wm.overview.endGlide(screen);
         const glide = screen.glide.?;
-        const part = 1 - std.math.pow(f64, 1 - time, 3);
+        const part = Picture.ease(time);
         for (screen.pictures.items) |picture| picture.advance(part);
         // The titles are at their final places, so they are only visible while the pictures are close to them.
         if (screen.leaving) {
@@ -329,6 +328,10 @@ pub fn handleTimer(o: *Overview) void {
     };
 }
 
+fn animated() bool {
+    return wm.config().animations.overview and wm.alpha_modifier != null;
+}
+
 fn gliding(o: *const Overview) bool {
     for (o.screens.items) |screen| if (screen.glide != null) return true;
     return false;
@@ -366,6 +369,7 @@ pub fn start(o: *Overview) void {
     // The surfaces of the last time are still there until the next render sequence.
     if (o.open or o.screens.items.len > 0 or wm.locked or wm.active_output == null) return;
     wm.switcher.finish(false);
+    Stage.finishAll();
     o.open = true;
     o.selected = wm.focused;
     o.setTimer(interval_ms);
@@ -376,7 +380,7 @@ pub fn start(o: *Overview) void {
 /// Let the pictures go back to the windows. The windows are used at once, but not visible before the end.
 fn leave(o: *Overview) void {
     for (o.screens.items) |screen| if (!screen.mapped) return o.finish();
-    if (!o.shown or wm.alpha_modifier == null) return o.finish();
+    if (!o.shown or !animated()) return o.finish();
     o.stop();
     o.leaving = true;
 }
@@ -1011,7 +1015,7 @@ fn finishScreen(o: *const Overview, screen: *Screen, canvas: *draw.Canvas) !void
     c.cairo_restore(canvas.cr);
     canvas.attach(screen.front.surface);
 
-    const glides = (!screen.mapped or screen.leaving) and wm.alpha_modifier != null;
+    const glides = (!screen.mapped or screen.leaving) and animated();
     for (screen.pictures.items) |picture| picture.used = false;
     for (o.tiles.items) |tile| {
         if (tile.screen != screen) continue;

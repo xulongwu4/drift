@@ -10,6 +10,7 @@ const Rect = geometry.Rect;
 const Placement = geometry.Placement;
 const Decoration = @import("Decoration.zig");
 const Output = @import("Output.zig");
+const Stage = @import("Stage.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
@@ -58,6 +59,12 @@ h: i32 = 0,
 x: i32 = 0,
 y: i32 = 0,
 
+/// A picture of the window moves, or waits for that.
+effect: ?*Stage.Effect = null,
+/// The next change appears at once.
+unanimated: bool = false,
+/// The window has been on the screen, or could have been.
+opened: bool = false,
 decoration: ?*Decoration = null,
 /// A small picture of the content for the switcher, from the last time it was open.
 picture: ?*c.cairo_surface_t = null,
@@ -66,11 +73,14 @@ sent: struct {
     size: ?[2]i32 = null,
     bounds: ?[2]i32 = null,
     placement: Placement = .floating,
+    minimized: bool = false,
     fullscreen: ?*Output = null,
     inform_fullscreen: bool = false,
     ssd: ?bool = null,
     visible: bool = true,
     position: ?[2]i32 = null,
+    clip: ?Rect = null,
+    frame: geometry.Frame = .{},
     borders: ?Borders = null,
 } = .{},
 
@@ -247,8 +257,33 @@ pub fn setup(window: *Window) void {
     wm.raise(window);
 }
 
+/// Start an animation if the window is about to change. Must be called during a manage sequence.
+fn animate(window: *Window) void {
+    if (window.effect) |effect| {
+        if (window.workspace.output != effect.stage.output) effect.drop() else if (effect.holds()) return;
+    }
+    const minimized = window.minimized != window.sent.minimized;
+    window.sent.minimized = window.minimized;
+    if (window.unanimated) {
+        window.unanimated = false;
+        return;
+    }
+    const animations = wm.config().animations;
+    const shown = window.effect != null or (window.sent.visible and window.sent.position != null);
+    if (minimized) {
+        if (!animations.minimize or !window.opened) return;
+        if (!window.minimized) Stage.change(window, .restore) else if (shown) Stage.change(window, .minimize);
+    } else if (!shown or !window.visible()) {
+        return;
+    } else if (window.placement != window.sent.placement or window.fullscreen != window.sent.inform_fullscreen) {
+        if (animations.resize and !wm.seat.isMoving(window)) Stage.change(window, .resize);
+    } else if (window.want_close and window.effect == null and animations.open_close) Stage.change(window, .close);
+}
+
 /// Send window management state. Must be called during a manage sequence.
 pub fn manage(window: *Window) void {
+    window.animate();
+    if (window.effect) |effect| if (effect.holds()) return;
     if (window.want_close) {
         window.obj.close();
         window.want_close = false;
@@ -319,28 +354,54 @@ fn propose(window: *Window, size: [2]i32) void {
 
 /// Send rendering state. Must be called during a render sequence.
 pub fn render(window: *Window) void {
-    const show = window.visible() and !wm.overview.shown;
+    if (window.w > 0 and !window.opened) {
+        window.opened = true;
+        if (window.visible() and wm.config().animations.open_close) {
+            if (!window.positioned) window.choosePosition();
+            Stage.change(window, .open);
+        }
+    }
+    const offset = Stage.offsetOf(window);
+    const show = !wm.overview.shown and if (window.effect) |effect|
+        effect.showsWindow()
+    else
+        window.visible() or (offset != null and window.positioned and !window.minimized);
     if (window.sent.visible != show) {
         if (show) window.obj.show() else window.obj.hide();
         window.sent.visible = show;
     }
     if (!show or window.w == 0) return;
+    if (window.effect) |effect| if (effect.holds()) return;
 
     if (!window.positioned) window.choosePosition();
-    var rect = window.target();
+    // The workspace has no output any more while it slides away.
+    var rect = if (window.visible()) window.target() else window.place(window.workspace.area);
     if (window.placement == .floating and !window.fullscreen) {
         if (window.anchor.left) rect.x = rect.right() - window.w;
         if (window.anchor.top) rect.y = rect.bottom() - window.h;
     }
-    const position: [2]i32 = .{ rect.x, rect.y };
-    if (window.sent.position == null or !std.meta.eql(window.sent.position.?, position)) {
-        window.node.setPosition(rect.x, rect.y);
-        window.sent.position = position;
-    }
     window.x = rect.x;
     window.y = rect.y;
+    const position: [2]i32 = .{ rect.x + if (offset) |o| o.x else 0, rect.y };
+    if (window.sent.position == null or !std.meta.eql(window.sent.position.?, position)) {
+        window.node.setPosition(position[0], position[1]);
+        window.sent.position = position;
+    }
+    // A sliding window must not be visible on the next output.
+    const clip: ?Rect = if (offset) |o| .{
+        .x = o.output.rect.x - position[0],
+        .y = o.output.rect.y - position[1],
+        .w = o.output.rect.w,
+        .h = o.output.rect.h,
+    } else null;
+    if (!std.meta.eql(window.sent.clip, clip)) {
+        const box = clip orelse Rect{};
+        window.obj.setClipBox(box.x, box.y, box.w, box.h);
+        window.sent.clip = clip;
+    }
 
     const f = window.frame();
+    window.sent.frame = f;
     const borders: Borders = .{ .width = f.border, .color = wm.borderColor(window.isActive()), .title = f.title > 0 };
     if (window.sent.borders == null or !std.meta.eql(window.sent.borders.?, borders)) {
         // The top border is part of the titlebar.

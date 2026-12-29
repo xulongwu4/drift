@@ -9,6 +9,7 @@ const river = @import("wayland").client.river;
 const workspace_count = @import("config.zig").workspace_count;
 const Desktop = @import("Desktop.zig");
 const Rect = @import("geometry.zig").Rect;
+const Stage = @import("Stage.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
@@ -19,6 +20,8 @@ wl_output: ?*wl.Output = null,
 /// For example "DP-1".
 name: ?[]const u8 = null,
 workspace: ?*Wm.Workspace = null,
+/// Only while something moves.
+stage: ?*Stage = null,
 /// The parts of the shared workspaces on this output.
 parts: [workspace_count]Wm.Workspace = undefined,
 rect: Rect = .{},
@@ -44,6 +47,7 @@ pub fn initParts(output: *Output) void {
 }
 
 pub fn destroy(output: *Output) void {
+    if (output.stage) |stage| stage.destroy();
     output.desktop.destroy();
     output.layer_shell.destroy();
     output.obj.destroy();

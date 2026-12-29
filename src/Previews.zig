@@ -11,6 +11,7 @@ const ext = wayland.client.ext;
 const draw = @import("draw.zig");
 const Rect = @import("geometry.zig").Rect;
 const Output = @import("Output.zig");
+const Stage = @import("Stage.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
 const Wm = @import("Wm.zig");
@@ -102,10 +103,19 @@ pub fn setSize(p: *Previews, item: Switcher.Item, w: i32, h: i32) void {
     if (capture.taken) capture.keep() catch |err| log.err("no preview: {t}", .{err});
 }
 
-/// The last picture of a window in full size, and the part of it which shows the window.
-pub fn large(p: *Previews, window: *Window) ?struct { buffer: *wl.Buffer, part: Rect } {
-    const capture = p.captureOf(.{ .window = window }) orelse return null;
-    return .{ .buffer = (capture.buffer orelse return null).obj, .part = capture.part orelse return null };
+/// The last picture of a window in full size.
+pub fn large(p: *Previews, window: *Window) ?Capture.Result {
+    return (p.captureOf(.{ .window = window }) orelse return null).result();
+}
+
+/// Take one picture for an animation, which has to destroy it. Null if that is not possible.
+pub fn takeOne(p: *Previews, window: *Window, effect: *Stage.Effect) ?*Capture {
+    const new = p.open(.{ .window = window }) catch |err| {
+        log.err("no picture: {t}", .{err});
+        return null;
+    } orelse return null;
+    new.effect = effect;
+    return new;
 }
 
 /// There was a picture since `start`, or there will be none.
@@ -177,8 +187,10 @@ fn byteOrder(format: wl.Shm.Format) ?draw.Order {
     };
 }
 
-const Capture = struct {
+pub const Capture = struct {
     item: Switcher.Item,
+    /// The animation which the picture is for. It uses only the first one, in full size.
+    effect: ?*Stage.Effect = null,
     session: *ext.ImageCopyCaptureSessionV1,
     frame: ?*ext.ImageCopyCaptureFrameV1 = null,
     w: i32 = 0,
@@ -197,7 +209,14 @@ const Capture = struct {
 
     const Buffer = struct { obj: *wl.Buffer, shared: draw.Shared, w: i32, h: i32 };
 
-    fn destroy(self: *Capture) void {
+    /// The part of the buffer which shows the window.
+    pub const Result = struct { buffer: *wl.Buffer, part: Rect };
+
+    pub fn result(self: *const Capture) ?Result {
+        return .{ .buffer = (self.buffer orelse return null).obj, .part = self.part orelse return null };
+    }
+
+    pub fn destroy(self: *Capture) void {
         if (self.frame) |frame| frame.destroy();
         self.session.destroy();
         self.dropBuffer();
@@ -231,6 +250,7 @@ const Capture = struct {
         const format = self.format orelse return;
         const stride = self.w * @as(i32, @intCast(byteOrder(format).?.bytes()));
         if (self.frame != null or self.w == 0 or self.h == 0) return;
+        if (self.effect != null and self.taken) return;
         if (self.buffer) |buffer| if (buffer.w != self.w or buffer.h != self.h) self.dropBuffer();
         if (self.buffer == null) {
             const shared = try draw.allocateShared(@intCast(stride * self.h));
@@ -282,6 +302,10 @@ const Capture = struct {
         const order = byteOrder(self.format orelse return).?;
         const part = self.visiblePart(buffer, order);
         self.part = part;
+        if (self.effect) |effect| {
+            self.taken = true;
+            return effect.captured();
+        }
         const part_w, const part_h = if (sideways) .{ part.h, part.w } else .{ part.w, part.h };
         const box = if (self.size) |size|
             Switcher.shrinkInto(part_w, part_h, size[0], size[1])

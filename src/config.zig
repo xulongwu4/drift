@@ -21,6 +21,7 @@ pub const Config = struct {
     shadow: Shadow = .{},
     titlebar: Titlebar = .{},
     switcher: Switcher = .{},
+    animations: Animations = .{},
     /// If false, a window is focused by clicking on it.
     focus_follows_mouse: bool = false,
     /// Snap windows which are dropped with the pointer at an edge of the output.
@@ -51,6 +52,19 @@ pub const Config = struct {
         /// Strength for the focused window and for the others.
         active: f64 = 1,
         inactive: f64 = 0.55,
+    };
+
+    pub const Animations = struct {
+        /// The pictures glide into the overview and back.
+        overview: bool = false,
+        /// Workspaces slide sideways.
+        workspaces: bool = false,
+        /// Windows shrink to the bottom of the output, and come back from there.
+        minimize: bool = false,
+        /// Windows grow and shrink when they are maximized, tiled or fullscreen.
+        resize: bool = false,
+        /// New windows fade in. Windows which are closed by a key or a button of the window manager fade out.
+        open_close: bool = false,
     };
 
     pub const ButtonStyle = enum { colorful, plain };
@@ -431,6 +445,7 @@ test "parse a configuration" {
     var loaded = try testParse(
         \\.{
         \\    .gaps = 5,
+        \\    .animations = .{ .workspaces = true },
         \\    .outputs = .{.{ .name = "DP-3", .transform = .@"90", .position = .{ 1080, 1440 } }},
         \\    .rules = .{.{ .app_id = "mpv", .workspace = 9, .size = .{ .percent = .{ 40, 50 } }, .pinned = .everywhere }},
         \\    .binds = .{
@@ -445,6 +460,7 @@ test "parse a configuration" {
     , &message);
     defer loaded.deinit();
     try std.testing.expectEqual(5, loaded.config.gaps);
+    try std.testing.expect(loaded.config.animations.workspaces and !loaded.config.animations.minimize);
     try std.testing.expectEqualStrings("ghostty", loaded.config.binds[0].do.spawn);
     try std.testing.expectEqual(.workspace, loaded.config.binds[2].do.toggle_pin);
     try std.testing.expectEqual(.everywhere, loaded.config.rules[0].pinned.?);

@@ -55,7 +55,7 @@ pub fn render(b: *Badge, window: *const Window) !void {
     }
     // Half outside of the window, but not outside of the output.
     const corner = window.frame().outer(window.currentRect());
-    const area = window.workspace.output.?.usable;
+    const area = window.workspace.area;
     b.obj.setOffset(@max(corner.x - half, area.x) - window.x, @max(corner.y - half, area.y) - window.y);
     if (std.meta.eql(b.drawn, want)) return;
 

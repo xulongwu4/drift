@@ -7,13 +7,24 @@ const wayland = @import("wayland");
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 
+const Decoration = @import("Decoration.zig");
 const draw = @import("draw.zig");
 const Icons = @import("Icons.zig");
-const Rect = @import("geometry.zig").Rect;
+const geometry = @import("geometry.zig");
+const Rect = geometry.Rect;
 const Window = @import("Window.zig");
 const wm = &@import("main.zig").wm;
 
+const log = std.log.scoped(.picture);
+
 const radius = 8;
+/// How long a movement takes.
+pub const glide_ms = 220;
+
+/// Fast at first and slow at the end.
+pub fn ease(part: f64) f64 {
+    return 1 - std.math.pow(f64, 1 - part, 3);
+}
 
 pub const Place = struct {
     x: f64,
@@ -21,7 +32,9 @@ pub const Place = struct {
     w: f64,
     h: f64,
     opacity: f64,
-
+    /// The height of the titlebar above it, and how much smaller its text and buttons are.
+    bar: f64 = 0,
+    zoom: f64 = 1,
     pub fn init(box: Rect, opacity: f64) Place {
         return .{
             .x = @floatFromInt(box.x),
@@ -41,6 +54,8 @@ pub const Place = struct {
             .w = place.w * (1 - less),
             .h = place.h * (1 - less),
             .opacity = 0,
+            .bar = place.bar * (1 - less),
+            .zoom = place.zoom * (1 - less),
         };
     }
 
@@ -53,7 +68,8 @@ pub const Place = struct {
     }
 };
 
-window: *Window,
+/// Null after it was closed.
+window: ?*Window,
 surface: *wl.Surface,
 subsurface: *wl.Subsurface,
 viewport: *wp.Viewport,
@@ -70,9 +86,12 @@ drawn: ?struct { w: i32, h: i32, opacity: f64, generation: u32 } = null,
 stale: bool = false,
 /// It is still needed.
 used: bool = true,
+/// The picture of the titlebar, and the width for which it was drawn.
+bar: ?*Picture = null,
+bar_width: i32 = 0,
 
-/// The picture is below the surface `above`, which has the same parent.
-pub fn create(window: *Window, parent: *wl.Surface, above: *wl.Surface, now: Place) !*Picture {
+/// The picture is below the surface `above`, which is the parent or has the same parent.
+pub fn create(window: ?*Window, parent: *wl.Surface, above: *wl.Surface, now: Place) !*Picture {
     const p = try wm.gpa.create(Picture);
     errdefer wm.gpa.destroy(p);
     const surface = try wm.compositor.createSurface();
@@ -92,7 +111,13 @@ pub fn create(window: *Window, parent: *wl.Surface, above: *wl.Surface, now: Pla
     return p;
 }
 
+/// Show the titlebar as well.
+pub fn addBar(p: *Picture, parent: *wl.Surface) !void {
+    p.bar = try create(p.window, parent, parent, p.now);
+}
+
 pub fn destroy(p: *Picture) void {
+    if (p.bar) |bar| bar.destroy();
     if (p.alpha) |alpha| alpha.destroy();
     p.viewport.destroy();
     p.subsurface.destroy();
@@ -103,14 +128,15 @@ pub fn destroy(p: *Picture) void {
 
 /// Use the small picture, which has the size of the box and is nicer than what River makes of the large one.
 pub fn drawSmall(p: *Picture, w: i32, h: i32, opacity: f64) !void {
+    const window = p.window orelse return;
     if (p.drawn) |drawn| {
         if (!p.stale and std.meta.eql(drawn, .{ .w = w, .h = h, .opacity = opacity, .generation = wm.generation })) return;
     }
     const canvas = try p.swapchain.next(wm.shm, w, h);
     canvas.clear();
     const box: Rect = .{ .w = w, .h = h };
-    drawWindow(canvas, p.window, box, radius, opacity);
-    if (p.window.picture == null) if ((try wm.icons.get(p.window.app_id orelse "")).icon) |icon| {
+    drawWindow(canvas, window, box, radius, opacity);
+    if (window.picture == null) if ((try wm.icons.get(window.app_id orelse "")).icon) |icon| {
         const size: Rect = .{ .w = Icons.size, .h = Icons.size };
         canvas.image(icon, size.centeredIn(box), 0, 1);
     };
@@ -122,17 +148,17 @@ pub fn drawSmall(p: *Picture, w: i32, h: i32, opacity: f64) !void {
 
 /// Use the picture in its full size, which looks like the window itself. Returns false if there is none.
 pub fn useLarge(p: *Picture) bool {
-    const large = wm.previews.large(p.window) orelse return false;
-    p.viewport.setSource(
-        .fromInt(@intCast(large.part.x)),
-        .fromInt(@intCast(large.part.y)),
-        .fromInt(@intCast(large.part.w)),
-        .fromInt(@intCast(large.part.h)),
-    );
-    p.surface.attach(large.buffer, 0, 0);
+    const large = wm.previews.large(p.window orelse return false) orelse return false;
+    p.useBuffer(large.buffer, large.part);
+    return true;
+}
+
+/// Show this part of a buffer.
+pub fn useBuffer(p: *Picture, buffer: *wl.Buffer, part: Rect) void {
+    p.viewport.setSource(.fromInt(@intCast(part.x)), .fromInt(@intCast(part.y)), .fromInt(@intCast(part.w)), .fromInt(@intCast(part.h)));
+    p.surface.attach(buffer, 0, 0);
     p.surface.damageBuffer(0, 0, std.math.maxInt(i32), std.math.maxInt(i32));
     p.drawn = null;
-    return true;
 }
 
 /// Stay at `to`.
@@ -154,6 +180,29 @@ pub fn commit(p: *Picture, area: Rect) void {
     const opacity = p.now.opacity / if (p.drawn) |drawn| drawn.opacity else 1;
     if (p.alpha) |alpha| setOpacity(alpha, opacity);
     p.surface.commit();
+    if (p.bar) |bar| p.commitBar(bar, area) catch |err| log.err("no titlebar: {t}", .{err});
+}
+
+fn commitBar(p: *Picture, bar: *Picture, area: Rect) !void {
+    const frame: geometry.Frame = .{ .border = wm.config().border.width, .title = wm.config().titlebar.height };
+    // The titlebar gets longer instead of wider letters.
+    const width = @max(1, round(p.now.w / p.now.zoom));
+    if (width != p.bar_width) if (p.window) |window| {
+        const canvas = try bar.swapchain.next(wm.shm, width + 2 * frame.border, frame.title + frame.border);
+        const drawn = if (window.decoration) |decoration| decoration.drawn else null;
+        Decoration.drawBar(canvas, window, width, frame, if (drawn) |d| d.focused else true, null);
+        canvas.attach(bar.surface);
+        p.bar_width = width;
+    };
+    const border = p.now.zoom * @as(f64, @floatFromInt(frame.border));
+    bar.now = .{
+        .x = p.now.x - border,
+        .y = p.now.y - p.now.bar,
+        .w = p.now.w + 2 * border,
+        .h = p.now.bar,
+        .opacity = if (p.now.bar < 1) 0 else p.now.opacity,
+    };
+    bar.commit(area);
 }
 
 pub fn setOpacity(alpha: *wp.AlphaModifierSurfaceV1, opacity: f64) void {

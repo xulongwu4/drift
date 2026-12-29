@@ -119,19 +119,28 @@ fn renderBar(d: *Decoration) !void {
     d.bar.setOffset(-b, -(frame.title + b));
     if (d.drawn) |drawn| if (std.meta.eql(drawn, want)) return;
 
+    const canvas = try d.swapchain.next(wm.shm, want.w, frame.title + b);
+    drawBar(canvas, window, window.w, frame, focused, d.hover);
+    d.bar.syncNextCommit();
+    canvas.commit(d.bar_surface);
+    d.drawn = want;
+}
+
+/// Draw the titlebar of a window with this width, and the border above and beside it.
+pub fn drawBar(canvas: *draw.Canvas, window: *const Window, width: i32, frame: geometry.Frame, focused: bool, hover: ?Button) void {
+    const b = frame.border;
     const config = &wm.config().titlebar;
     const bg = if (focused) config.active_bg else config.inactive_bg;
     const fg = if (focused) config.active_fg else config.inactive_fg;
-    const canvas = try d.swapchain.next(wm.shm, want.w, frame.title + b);
     canvas.fill(wm.borderColor(focused));
-    canvas.rect(bg, b, b, window.w, frame.title);
+    canvas.rect(bg, b, b, width, frame.title);
 
     const layout = &wm.button_layout;
-    const space = layout.title(window.w);
-    canvas.textAt(b + @divTrunc(window.w, 2), window.title orelse window.app_id orelse "", config.font, 1, fg, b + space.start, b, space.end - space.start, frame.title);
+    const space = layout.title(width);
+    canvas.textAt(b + @divTrunc(width, 2), window.title orelse window.app_id orelse "", config.font, 1, fg, b + space.start, b, space.end - space.start, frame.title);
     for (layout.shown(), 0..) |button, i| {
-        const hovered = d.hover == button;
-        const x: f64 = @floatFromInt(b + layout.center(window.w, i));
+        const hovered = hover == button;
+        const x: f64 = @floatFromInt(b + layout.center(width, i));
         const y: f64 = @floatFromInt(b + @divTrunc(frame.title, 2));
         switch (config.button_style) {
             .colorful => {
@@ -150,9 +159,6 @@ fn renderBar(d: *Decoration) !void {
             },
         }
     }
-    d.bar.syncNextCommit();
-    canvas.commit(d.bar_surface);
-    d.drawn = want;
 }
 
 pub fn drawCircle(cr: *c.cairo_t, x: f64, y: f64, radius: f64, color: u32, opacity: f64) void {

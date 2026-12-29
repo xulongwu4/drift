@@ -16,6 +16,7 @@ const Rect = geometry.Rect;
 const Decoration = @import("Decoration.zig");
 const Output = @import("Output.zig");
 const Overview = @import("Overview.zig");
+const Stage = @import("Stage.zig");
 const Window = @import("Window.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
@@ -295,7 +296,7 @@ fn pointerMoved(seat: *Seat, x: i32, y: i32) void {
     // Windows which appear under a resting pointer do not take the focus, because
     // this event is only sent if the pointer moved. Motion inside of a window does
     // not take it either: River reports it late, with the next change of any kind.
-    const busy = seat.op != null or seat.layer_focus or wm.switcher.open or wm.overview.open;
+    const busy = seat.op != null or seat.layer_focus or wm.switcher.open or wm.overview.open or Stage.anythingMoves();
     if (wm.config().focus_follows_mouse and seat.entered and !busy) {
         if (seat.hovered) |window| if (window != wm.focused and window.visible()) wm.focus(window);
     }
@@ -341,6 +342,11 @@ pub fn beginResize(seat: *Seat, window: *Window, edges: Edges) void {
     if (seat.op != null or !window.resizable()) return;
     seat.op = .{ .window = window, .kind = .{ .resize = edges } };
     wm.markDirty();
+}
+
+pub fn isMoving(seat: *const Seat, window: *const Window) bool {
+    const op = seat.op orelse return false;
+    return op.window == window;
 }
 
 pub fn isResizing(seat: *const Seat, window: *const Window) bool {
