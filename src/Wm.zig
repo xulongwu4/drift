@@ -554,13 +554,18 @@ pub fn refocus(w: *Wm) void {
     }
 }
 
-/// Remember which hidden windows want to be activated instead of letting them take the focus.
+/// Activate a window that asks for it if it is on an open workspace. Otherwise only remember it, so that
+/// applications cannot switch workspaces.
 pub fn handleAttention(_: *zigwm.AttentionV1, event: zigwm.AttentionV1.Event, w: *Wm) void {
     const identifier = std.mem.span(event.requested.identifier);
     for (w.windows.items) |window| {
-        if (window.visible() or !std.mem.eql(u8, window.identifier orelse continue, identifier)) continue;
-        w.attention_counter += 1;
-        window.attention_serial = w.attention_counter;
+        if (!std.mem.eql(u8, window.identifier orelse continue, identifier)) continue;
+        if (window.visible()) {
+            if (window != w.focused) w.focusAndRaise(window);
+        } else {
+            w.attention_counter += 1;
+            window.attention_serial = w.attention_counter;
+        }
         w.markDirty();
     }
 }
