@@ -781,15 +781,8 @@ fn card(box: Rect) Rect {
 /// Place the workspaces and the windows of a screen.
 fn arrange(o: *Overview, screen: *Screen) !void {
     const area = screen.output.usable;
-    const strip = try arrangeThumbs(screen);
-    const top = strip.bottom() + field_gap + fieldHeight() + field_gap;
-    const room: Rect = .{
-        .x = area.x + 2 * margin,
-        .y = top,
-        .w = @max(1, area.w - 4 * margin),
-        .h = @max(1, area.bottom() - margin - top),
-    };
-
+    try arrangeThumbs(screen);
+    const room = roomOf(screen);
     const first = o.tiles.items.len;
     var boxes: std.ArrayList(Rect) = .empty;
     defer boxes.deinit(wm.gpa);
@@ -808,7 +801,19 @@ fn arrange(o: *Overview, screen: *Screen) !void {
     }
 }
 
-fn arrangeThumbs(screen: *Screen) !Rect {
+/// The space for the windows, below the workspaces and the field for the filter.
+fn roomOf(screen: *const Screen) Rect {
+    const area = screen.output.usable;
+    const top = screen.thumbs.items[0].box.bottom() + field_gap + fieldHeight() + field_gap;
+    return .{
+        .x = area.x + 2 * margin,
+        .y = top,
+        .w = @max(1, area.w - 4 * margin),
+        .h = @max(1, area.bottom() - margin - top),
+    };
+}
+
+fn arrangeThumbs(screen: *Screen) !void {
     const area = screen.output.usable;
     var used: [cfg.workspace_count]bool = @splat(false);
     for (wm.windows.items) |window| used[window.workspace.number - 1] = true;
@@ -838,7 +843,6 @@ fn arrangeThumbs(screen: *Screen) !Rect {
     for (screen.thumbs.items, 0..) |*thumb, i| {
         thumb.box = .{ .x = strip.x + @as(i32, @intCast(i)) * (w + thumb_gap), .y = strip.y, .w = w, .h = h };
     }
-    return strip;
 }
 
 /// Where a window is in the small version of its workspace.
@@ -974,7 +978,6 @@ fn inWorkspace(window: *const Window, ws: *const Wm.Workspace) bool {
 }
 
 fn drawScreen(o: *Overview, screen: *Screen) !*draw.Canvas {
-    const config = &wm.config().switcher;
     const area = screen.output.usable;
     const canvas = try screen.swapchain.next(wm.shm, area.w, area.h);
     const cr = canvas.cr;
@@ -989,10 +992,7 @@ fn drawScreen(o: *Overview, screen: *Screen) !*draw.Canvas {
     };
 
     if (screen == o.current) o.drawField(canvas, area, screen.thumbs.items[0].box.bottom() + field_gap);
-    if (empty) {
-        const text = if (o.filter.items.len > 0) "No window matches" else "No windows";
-        drawLabel(canvas, text, null, config.dim, area.centerX(), area.centerY(), titleHeight(), area.w - 2 * margin, false);
-    }
+    if (empty) drawEmpty(canvas, roomOf(screen), o.filter.items.len > 0);
     c.cairo_restore(cr);
     return canvas;
 }
@@ -1066,18 +1066,8 @@ fn drawField(o: *const Overview, canvas: *draw.Canvas, area: Rect, y: i32) void 
     canvas.roundRect(config.bg, box, radius);
     if (filter.len > 0) canvas.outline(config.accent, 0.8, box, radius, 1) else canvas.outline(config.fg, 0.2, box, radius, 1);
 
-    // A magnifying glass.
-    c.cairo_save(cr);
-    c.cairo_translate(cr, @floatFromInt(box.x + padding), @floatFromInt(box.centerY() - 7));
     draw.setColor(cr, if (filter.len > 0) config.fg else config.dim);
-    c.cairo_set_line_width(cr, 1.75);
-    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-    c.cairo_new_path(cr);
-    c.cairo_arc(cr, 6, 6, 4.75, 0, 2 * std.math.pi);
-    c.cairo_move_to(cr, 9.5, 9.5);
-    c.cairo_line_to(cr, 13, 13);
-    c.cairo_stroke(cr);
-    c.cairo_restore(cr);
+    drawLens(cr, box.x + padding, box.centerY() - 7, 1, 1.75);
 
     const x = box.x + text_x;
     if (filter.len == 0) {
@@ -1085,6 +1075,65 @@ fn drawField(o: *const Overview, canvas: *draw.Canvas, area: Rect, y: i32) void 
     } else canvas.text(filter, config.font, 1, config.fg, x, y, text_w + 1, h);
     const line = lineHeight();
     canvas.rect(config.accent, x + text_w + 1, y + @divTrunc(h - line, 2), 1, line);
+}
+
+/// A magnifying glass of 14 pixels times `scale`, in the current colour.
+fn drawLens(cr: *c.cairo_t, x: i32, y: i32, scale: f64, line: f64) void {
+    c.cairo_save(cr);
+    c.cairo_translate(cr, @floatFromInt(x), @floatFromInt(y));
+    c.cairo_scale(cr, scale, scale);
+    c.cairo_set_line_width(cr, line / scale);
+    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
+    c.cairo_new_path(cr);
+    c.cairo_arc(cr, 6, 6, 4.75, 0, 2 * std.math.pi);
+    c.cairo_move_to(cr, 9.5, 9.5);
+    c.cairo_line_to(cr, 13, 13);
+    c.cairo_stroke(cr);
+    c.cairo_restore(cr);
+}
+
+/// What is shown instead of the windows if there are none: a symbol with a line of text below it.
+fn drawEmpty(canvas: *draw.Canvas, room: Rect, filtered: bool) void {
+    const config = &wm.config().switcher;
+    const cr = canvas.cr;
+    const text = if (filtered) "No window matches" else "No windows";
+    const scale = 1.35;
+    const space = 16;
+    const text_h: i32 = @intFromFloat(@as(f64, @floatFromInt(lineHeight())) * scale);
+    const text_w = canvas.textWidth(text, config.font, scale, room.w);
+    var icon: Rect = .{ .w = if (filtered) 48 else 64, .h = 48 };
+    icon.x = room.centerX() - @divTrunc(icon.w, 2);
+    icon.y = room.centerY() - @divTrunc(icon.h + space + text_h, 2);
+
+    // Darker in the middle, so that it can be read in front of every wallpaper.
+    const shade = c.cairo_pattern_create_radial(0, 0, 0, 0, 0, 1) orelse return;
+    defer c.cairo_pattern_destroy(shade);
+    for ([_]f64{ 0, 0.25, 0.5, 0.75, 1 }) |part| {
+        c.cairo_pattern_add_color_stop_rgba(shade, part, 0, 0, 0, 0.6 * (1 - part) * (1 - part) * (1 + 2 * part));
+    }
+    c.cairo_save(cr);
+    c.cairo_translate(cr, @floatFromInt(room.centerX()), @floatFromInt(room.centerY()));
+    c.cairo_scale(cr, @floatFromInt(text_w + 80), 150);
+    c.cairo_set_source(cr, shade);
+    c.cairo_paint(cr);
+    c.cairo_restore(cr);
+
+    draw.setColorAlpha(cr, config.fg, 0.75);
+    const line = 3;
+    if (filtered) {
+        drawLens(cr, icon.x, icon.y, 48.0 / 14.0, line);
+    } else {
+        // A window with its titlebar.
+        c.cairo_save(cr);
+        c.cairo_translate(cr, @floatFromInt(icon.x), @floatFromInt(icon.y));
+        c.cairo_set_line_width(cr, line);
+        draw.roundPath(cr, .{ .w = icon.w, .h = icon.h }, 8, 1.5);
+        c.cairo_move_to(cr, 1.5, 14.5);
+        c.cairo_line_to(cr, 62.5, 14.5);
+        c.cairo_stroke(cr);
+        c.cairo_restore(cr);
+    }
+    canvas.textAt(room.centerX(), text, config.font, scale, config.fg, room.x, icon.bottom() + space, room.w, text_h);
 }
 
 /// Text with an optional icon in the middle of a dark box.
