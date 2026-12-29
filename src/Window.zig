@@ -140,7 +140,7 @@ pub fn frame(window: *const Window) geometry.Frame {
 }
 
 /// Where the content of the window should be. The workspace must be visible.
-fn target(window: *const Window) Rect {
+pub fn target(window: *const Window) Rect {
     const output = window.workspace.output.?;
     return if (window.fullscreen) output.rect else window.place(output.usable);
 }

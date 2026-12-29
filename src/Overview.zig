@@ -1,11 +1,12 @@
 //! The overview: the windows of a workspace next to each other, and above them small versions of all workspaces.
 //! Every output shows its own windows. The real windows are hidden, because River cannot draw them smaller, and
-//! what the user sees are pictures of them.
+//! what the user sees are pictures of them. They glide between the place of the window and the one in the overview.
 const Overview = @This();
 
 const std = @import("std");
 const wayland = @import("wayland");
 const wl = wayland.client.wl;
+const wp = wayland.client.wp;
 const river = wayland.client.river;
 const xkb = @import("xkbcommon");
 
@@ -16,8 +17,8 @@ const cfg = @import("config.zig");
 const draw = @import("draw.zig");
 const geometry = @import("geometry.zig");
 const Rect = geometry.Rect;
-const Icons = @import("Icons.zig");
 const Output = @import("Output.zig");
+const Picture = @import("Picture.zig");
 const Seat = @import("Seat.zig");
 const Switcher = @import("Switcher.zig");
 const Window = @import("Window.zig");
@@ -42,6 +43,10 @@ const drag_threshold = 8;
 /// The overview appears when there are pictures of all windows, or after this time. Later this is the time
 /// between two pictures of a window.
 const interval_ms = 120;
+/// How long the pictures take to their places.
+const glide_ms = 220;
+/// So many intervals after its start, an animation ends even if River draws nothing.
+const glide_intervals = 5;
 
 const Tile = struct {
     window: *Window,
@@ -62,31 +67,71 @@ pub const Screen = struct {
     output: *Output,
     /// The workspace whose windows are shown. It is not opened before a window is chosen.
     ws: *Wm.Workspace,
+    /// This one makes the wallpaper darker. The others are its subsurfaces, so that all change together.
     surface: *wl.Surface,
     shell: *river.ShellSurfaceV1,
     node: *river.NodeV1,
+    viewport: *wp.Viewport,
+    buffer: *wl.Buffer,
+    alpha: ?*wp.AlphaModifierSurfaceV1,
+    pictures: std.ArrayList(*Picture) = .empty,
+    /// Everything else, above the pictures.
+    front: Front,
     target: Seat.Target,
     swapchain: draw.Swapchain = .{},
     thumbs: std.ArrayList(Thumb) = .empty,
     wallpaper: enum { unknown, asked, done } = .unknown,
+    /// The windows have disappeared for the picture of the wallpaper.
+    blinked: bool = false,
     /// Hash of what is on the screen, without the content of the pictures.
     drawn: u64 = 0,
     pictures_changed: bool = false,
     mapped: bool = false,
     /// Complete except for the workspaces, which may need the wallpaper.
     unfinished: ?*draw.Canvas = null,
+    glide: ?Glide = null,
+    /// Set while the pictures go back to the windows, and after that.
+    leaving: bool = false,
+    /// How dark the wallpaper is, and how visible the front is, as a part of the final value.
+    shade: f64 = 0,
+    front_opacity: f64 = 0,
+    callback: ?*wl.Callback = null,
 
+    const Front = struct {
+        surface: *wl.Surface,
+        subsurface: *wl.Subsurface,
+        alpha: ?*wp.AlphaModifierSurfaceV1,
+    };
+
+    const Glide = struct {
+        /// The time of the first picture in milliseconds.
+        start: ?u32 = null,
+        shade: f64,
+        front_opacity: f64,
+    };
     fn create(output: *Output, ws: *Wm.Workspace) !*Screen {
         const screen = try wm.gpa.create(Screen);
         errdefer wm.gpa.destroy(screen);
         const surface = try wm.compositor.createSurface();
         const shell = try wm.obj.getShellSurface(surface);
+        const front = try wm.compositor.createSurface();
+        const nowhere = try wm.compositor.createRegion();
+        defer nowhere.destroy();
+        front.setInputRegion(nowhere);
         screen.* = .{
             .output = output,
             .ws = ws,
             .surface = surface,
             .shell = shell,
             .node = try shell.getNode(),
+            .viewport = try wm.viewporter.getViewport(surface),
+            .buffer = try wm.single_pixel.createU32RgbaBuffer(0, 0, 0, @intFromFloat(dim * std.math.maxInt(u32))),
+            .alpha = if (wm.alpha_modifier) |alpha| try alpha.getSurface(surface) else null,
+            .front = .{
+                .surface = front,
+                .subsurface = try wm.subcompositor.getSubsurface(front, surface),
+                .alpha = if (wm.alpha_modifier) |alpha| try alpha.getSurface(front) else null,
+            },
             .target = .{ .overview = screen },
         };
         Seat.setTarget(surface, &screen.target);
@@ -95,9 +140,18 @@ pub const Screen = struct {
 
     fn destroy(screen: *Screen) void {
         if (wm.seat.target == &screen.target) wm.seat.target = null;
+        if (screen.callback) |callback| callback.destroy();
+        for (screen.pictures.items) |picture| picture.destroy();
+        screen.pictures.deinit(wm.gpa);
+        if (screen.front.alpha) |alpha| alpha.destroy();
+        screen.front.subsurface.destroy();
+        screen.front.surface.destroy();
+        if (screen.alpha) |alpha| alpha.destroy();
+        screen.viewport.destroy();
         screen.node.destroy();
         screen.shell.destroy();
         screen.surface.destroy();
+        screen.buffer.destroy();
         screen.swapchain.deinit();
         screen.thumbs.deinit(wm.gpa);
         wm.gpa.destroy(screen);
@@ -108,6 +162,92 @@ pub const Screen = struct {
         if (ws == screen.ws) return true;
         // These would come along to the workspace.
         return ws.part_of == screen.output and window.pinned() == .everywhere;
+    }
+
+    fn pictureOf(screen: *const Screen, window: *const Window) ?*Picture {
+        for (screen.pictures.items) |picture| if (picture.window == window) return picture;
+        return null;
+    }
+
+    fn forgetPicture(screen: *Screen, window: *const Window) void {
+        for (screen.pictures.items, 0..) |picture, i| if (picture.window == window) {
+            picture.destroy();
+            _ = screen.pictures.swapRemove(i);
+            return;
+        };
+    }
+
+    /// Where the window itself is, if it can be seen on this output.
+    fn windowPlace(screen: *const Screen, window: *const Window) ?Picture.Place {
+        if (!window.visible() or window.workspace.output != screen.output) return null;
+        if (!window.positioned or window.w == 0) return null;
+        const box = window.target();
+        return .init(.{ .x = box.x, .y = box.y, .w = window.w, .h = window.h }, 1);
+    }
+
+    /// Put the pictures above each other like the windows.
+    fn sortPictures(screen: *Screen) void {
+        for ([_]bool{ false, true }) |pinned| for (wm.stack.items) |window| {
+            if ((window.pinned() != .none) != pinned) continue;
+            if (screen.pictureOf(window)) |picture| picture.subsurface.placeBelow(screen.front.surface);
+        };
+    }
+
+    /// Let everything move from where it is now to the place in `to` of the pictures.
+    fn startGlide(screen: *Screen) !void {
+        screen.glide = .{ .shade = screen.shade, .front_opacity = screen.front_opacity };
+        for (screen.pictures.items) |picture| picture.from = picture.now;
+        screen.sortPictures();
+        try screen.askForFrame();
+        wm.overview.glide_intervals_left = glide_intervals;
+        wm.overview.setTimer(interval_ms);
+    }
+
+    fn askForFrame(screen: *Screen) !void {
+        if (screen.callback != null) return;
+        const callback = try screen.surface.frame();
+        callback.setListener(*Screen, handleFrame, screen);
+        screen.callback = callback;
+    }
+
+    fn handleFrame(callback: *wl.Callback, event: wl.Callback.Event, screen: *Screen) void {
+        callback.destroy();
+        screen.callback = null;
+        if (screen.glide == null) return;
+        const glide = &screen.glide.?;
+        const time = event.done.callback_data;
+        if (glide.start == null) glide.start = time;
+        screen.advance(@as(f64, @floatFromInt(time -% glide.start.?)) / glide_ms) catch |err| {
+            log.err("{t}", .{err});
+            wm.overview.finish();
+        };
+    }
+
+    /// Show a moment of the animation, which ends at 1.
+    fn advance(screen: *Screen, time: f64) !void {
+        if (time >= 1) return wm.overview.endGlide(screen);
+        const glide = screen.glide.?;
+        const part = 1 - std.math.pow(f64, 1 - time, 3);
+        for (screen.pictures.items) |picture| picture.advance(part);
+        // The titles are at their final places, so they are only visible while the pictures are close to them.
+        if (screen.leaving) {
+            screen.shade = std.math.lerp(glide.shade, 0, part);
+            screen.front_opacity = std.math.lerp(glide.front_opacity, 0, @min(1, time * 3));
+        } else {
+            screen.shade = std.math.lerp(glide.shade, 1, part);
+            screen.front_opacity = std.math.lerp(glide.front_opacity, 1, @max(0, time * 2 - 1));
+        }
+        try screen.askForFrame();
+        screen.commit();
+    }
+
+    /// Show all changes of this output at once.
+    fn commit(screen: *Screen) void {
+        for (screen.pictures.items) |picture| picture.commit(screen.output.usable);
+        if (screen.front.alpha) |alpha| Picture.setOpacity(alpha, screen.front_opacity);
+        screen.front.surface.commit();
+        if (screen.alpha) |alpha| Picture.setOpacity(alpha, screen.shade);
+        screen.surface.commit();
     }
 };
 
@@ -131,6 +271,9 @@ open: bool = false,
 ready: bool = false,
 /// The overview is on the screen and the real windows are not.
 shown: bool = false,
+/// It is closed, but the pictures are still on the way back to the windows.
+leaving: bool = false,
+glide_intervals_left: u8 = 0,
 /// The windows have just come back below a pointer that did not enter them.
 closed: bool = false,
 timer: i32 = -1,
@@ -163,7 +306,7 @@ fn setTimer(o: *Overview, ms: i32) void {
 pub fn handleTimer(o: *Overview) void {
     var expirations: [8]u8 = undefined;
     _ = std.posix.read(o.timer, &expirations) catch return;
-    if (!o.open) return;
+    if (!o.open and !o.leaving) return;
     if (!o.ready) {
         o.ready = true;
         wm.markDirty();
@@ -174,10 +317,52 @@ pub fn handleTimer(o: *Overview) void {
         screen.wallpaper = .done;
         wm.markDirty();
     };
-    wm.previews.refresh();
+    // New pictures would take time which the animation needs.
+    if (!o.gliding()) return wm.previews.refresh();
+    if (o.glide_intervals_left > 0) {
+        o.glide_intervals_left -= 1;
+        return;
+    }
+    for (o.screens.items) |screen| if (screen.glide != null) o.endGlide(screen) catch |err| {
+        log.err("{t}", .{err});
+        o.finish();
+    };
+}
+
+fn gliding(o: *const Overview) bool {
+    for (o.screens.items) |screen| if (screen.glide != null) return true;
+    return false;
+}
+
+/// The pictures of an output are at their places.
+fn endGlide(o: *Overview, screen: *Screen) !void {
+    screen.glide = null;
+    if (!screen.leaving) {
+        screen.shade = 1;
+        screen.front_opacity = 1;
+        for (screen.pictures.items) |picture| try picture.settle();
+        screen.commit();
+        // Something may have changed in the meantime.
+        return wm.markDirty();
+    }
+    screen.shade = 0;
+    screen.front_opacity = 0;
+    for (screen.pictures.items) |picture| picture.now = picture.to;
+    screen.commit();
+    // The windows come back on all outputs at once.
+    if (!o.gliding()) o.finish();
 }
 
 pub fn start(o: *Overview) void {
+    if (o.leaving) {
+        // The pictures turn round.
+        o.leaving = false;
+        o.open = true;
+        o.selected = wm.focused;
+        o.current = o.screenOf(wm.active_output) orelse o.current;
+        wm.focus_dirty = true;
+        return wm.markDirty();
+    }
     // The surfaces of the last time are still there until the next render sequence.
     if (o.open or o.screens.items.len > 0 or wm.locked or wm.active_output == null) return;
     wm.switcher.finish(false);
@@ -188,18 +373,32 @@ pub fn start(o: *Overview) void {
     wm.markDirty();
 }
 
+/// Let the pictures go back to the windows. The windows are used at once, but not visible before the end.
+fn leave(o: *Overview) void {
+    for (o.screens.items) |screen| if (!screen.mapped) return o.finish();
+    if (!o.shown or wm.alpha_modifier == null) return o.finish();
+    o.stop();
+    o.leaving = true;
+}
+
 /// The surfaces disappear in the next render sequence, together with the return of the windows.
 pub fn finish(o: *Overview) void {
-    if (!o.open) return;
-    o.open = false;
+    if (!o.open and !o.leaving) return;
+    o.stop();
+    o.leaving = false;
     o.ready = false;
     o.shown = false;
+    o.setTimer(0);
+    wm.previews.stop();
+}
+
+fn stop(o: *Overview) void {
+    o.open = false;
     o.selected = null;
     o.selected_box = null;
     o.pressed = null;
+    o.dropDrag();
     o.filter.clearRetainingCapacity();
-    o.setTimer(0);
-    wm.previews.stop();
     wm.focus_dirty = true;
     wm.markDirty();
 }
@@ -210,7 +409,6 @@ fn dropSurfaces(o: *Overview) void {
     o.current = null;
     for (o.screens.items) |screen| screen.destroy();
     o.screens.clearRetainingCapacity();
-    o.dropDrag();
     o.closed = true;
 }
 
@@ -232,7 +430,8 @@ pub fn shellSurface(o: *const Overview) ?*river.ShellSurfaceV1 {
 }
 
 pub fn forgetWindow(o: *Overview, window: *Window) void {
-    if (!o.open) return;
+    if (!o.open and !o.leaving) return;
+    for (o.screens.items) |screen| screen.forgetPicture(window);
     wm.previews.forget(.{ .window = window });
     if (o.selected == window) {
         o.selected = null;
@@ -279,7 +478,7 @@ pub fn accepts(action: cfg.Action) bool {
 pub fn run(o: *Overview, action: cfg.Action) bool {
     if (!accepts(action)) return false;
     if (action == .overview) {
-        o.finish();
+        o.leave();
         return true;
     }
     const screen = o.current orelse return false;
@@ -337,7 +536,7 @@ fn choose(o: *Overview, window: *Window) void {
 
 /// Go to the workspace which an output shows.
 fn enter(o: *Overview, screen: *Screen) void {
-    o.finish();
+    o.leave();
     wm.active_output = screen.output;
     if (screen.ws.output != screen.output) wm.showWorkspace(screen.ws, screen.output);
 }
@@ -356,7 +555,7 @@ fn thumbAt(o: *const Overview, x: i32, y: i32) ?struct { *Screen, *Wm.Workspace 
 
 /// The coordinates are those in the surface of the screen.
 pub fn motion(o: *Overview, screen: *Screen, local_x: i32, local_y: i32, moved: bool) void {
-    if (!o.shown) return;
+    if (!o.open or !o.shown) return;
     const x = local_x + screen.output.usable.x;
     const y = local_y + screen.output.usable.y;
     if (o.pressed) |pressed| if (o.drag == null) {
@@ -390,7 +589,7 @@ fn workspaceAt(o: *const Overview, x: i32, y: i32) ?*Wm.Workspace {
 }
 
 pub fn press(o: *Overview, screen: *Screen, local_x: i32, local_y: i32) void {
-    if (!o.shown) return;
+    if (!o.open or !o.shown) return;
     const x = local_x + screen.output.usable.x;
     const y = local_y + screen.output.usable.y;
     if (o.tileAt(x, y)) |tile| {
@@ -403,7 +602,7 @@ pub fn press(o: *Overview, screen: *Screen, local_x: i32, local_y: i32) void {
 }
 
 pub fn pressMiddle(o: *Overview, screen: *Screen, local_x: i32, local_y: i32) void {
-    if (!o.shown) return;
+    if (!o.open or !o.shown) return;
     const tile = o.tileAt(local_x + screen.output.usable.x, local_y + screen.output.usable.y) orelse return;
     o.closeWindow(tile.window);
 }
@@ -463,7 +662,7 @@ fn handleKey(o: *Overview, key: u32) void {
     const state = o.xkb_state orelse return;
     if (!o.open) return;
     switch (state.keyGetOneSym(key)) {
-        .Escape => if (o.filter.items.len == 0) return o.finish() else o.filter.clearRetainingCapacity(),
+        .Escape => if (o.filter.items.len == 0) return o.leave() else o.filter.clearRetainingCapacity(),
         .Return, .KP_Enter => if (o.selected) |window| o.choose(window),
         .Left => o.moveSelection(.left),
         .Right => o.moveSelection(.right),
@@ -660,40 +859,66 @@ pub fn pictureChanged(o: *Overview, window: *const Window) void {
     if (!o.open) return;
     for (o.screens.items) |screen| {
         if (window.workspace.part_of == null or window.workspace.part_of == screen.output) screen.pictures_changed = true;
+        if (screen.pictureOf(window)) |picture| picture.stale = true;
     }
     if (!o.ready) {
         for (o.tiles.items) |tile| if (!wm.previews.isTaken(.{ .window = tile.window })) return;
         o.ready = true;
     }
-    wm.markDirty();
+    if (!o.gliding()) wm.markDirty();
 }
 
 // Drawing
 
 /// Must be called during a render sequence.
 pub fn render(o: *Overview) !void {
-    if (!o.open) return o.dropSurfaces();
+    if (!o.open and !o.leaving) return o.dropSurfaces();
     if (!o.shown) return;
     for (o.screens.items) |screen| {
-        const ready = hasWallpaper(screen);
-        const hash = try o.fingerprint(screen);
-        if (screen.drawn != hash or (screen.pictures_changed and screen.unfinished == null)) {
-            // This takes longer than the rest. River hides the windows afterwards, so only the rest is left when
-            // the picture of the wallpaper arrives.
-            screen.unfinished = try o.drawScreen(screen);
-            screen.drawn = hash;
-            screen.pictures_changed = false;
-        }
-        const canvas = screen.unfinished orelse continue;
-        if (!ready) {
-            o.setTimer(interval_ms);
-            continue;
-        }
-        try o.finishScreen(screen, canvas);
-        screen.unfinished = null;
-        if (screen.pictures_changed) wm.markDirty();
+        if (o.leaving) {
+            if (!screen.leaving) try leaveScreen(screen);
+        } else if (screen.glide == null or screen.leaving) try o.renderScreen(screen);
     }
     if (o.drag) |*drag| try drawDrag(drag);
+}
+
+fn renderScreen(o: *Overview, screen: *Screen) !void {
+    const ready = hasWallpaper(screen);
+    const hash = try o.fingerprint(screen);
+    if (screen.drawn != hash or screen.leaving or (screen.pictures_changed and screen.unfinished == null)) {
+        // This takes longer than the rest. River hides the windows afterwards, so only the rest is left when
+        // the picture of the wallpaper arrives.
+        screen.unfinished = try o.drawScreen(screen);
+        screen.drawn = hash;
+        screen.pictures_changed = false;
+    }
+    const canvas = screen.unfinished orelse return;
+    if (!ready) return o.setTimer(interval_ms);
+    try o.finishScreen(screen, canvas);
+    screen.unfinished = null;
+    if (screen.pictures_changed) wm.markDirty();
+}
+
+/// Send the pictures back to the windows.
+fn leaveScreen(screen: *Screen) !void {
+    screen.leaving = true;
+    for (screen.pictures.items) |picture| picture.to = picture.now.gone();
+    for (wm.windows.items) |window| {
+        const place = screen.windowPlace(window) orelse continue;
+        // There is no picture yet if the window did not match the filter, or is on another workspace.
+        const picture = screen.pictureOf(window) orelse try addPicture(screen, window, place.gone());
+        picture.to = place;
+        if (!picture.useLarge() and picture.drawn == null) try picture.drawSmall(window.w, window.h, 1);
+    }
+    try screen.startGlide();
+    screen.commit();
+}
+
+fn addPicture(screen: *Screen, window: *Window, now: Picture.Place) !*Picture {
+    const picture = try Picture.create(window, screen.surface, screen.front.surface, now);
+    errdefer picture.destroy();
+    try screen.pictures.append(wm.gpa, picture);
+    return picture;
 }
 
 /// The first time, the wallpaper is visible for a moment before the overview covers it, because only then can
@@ -709,6 +934,7 @@ fn hasWallpaper(screen: *Screen) bool {
             // The windows are hidden before River gets to this.
             wm.previews.include(item);
             screen.wallpaper = .asked;
+            screen.blinked = !bare;
         } else screen.wallpaper = .done;
     }
     if (screen.wallpaper == .asked and wm.previews.isTaken(item)) {
@@ -718,7 +944,7 @@ fn hasWallpaper(screen: *Screen) bool {
     return screen.wallpaper == .done;
 }
 
-/// Everything which is drawn on a screen, except for the pictures.
+/// Everything which is drawn on a screen, except for the content of the pictures.
 fn fingerprint(o: *const Overview, screen: *const Screen) !u64 {
     var hash: std.hash.Wyhash = .init(wm.generation);
     std.hash.autoHash(&hash, screen.output.usable);
@@ -752,14 +978,10 @@ fn drawScreen(o: *Overview, screen: *Screen) !*draw.Canvas {
     const area = screen.output.usable;
     const canvas = try screen.swapchain.next(wm.shm, area.w, area.h);
     const cr = canvas.cr;
+    canvas.clear();
     c.cairo_save(cr);
     // From here on, everything is in the global coordinate space.
     c.cairo_translate(cr, @floatFromInt(-area.x), @floatFromInt(-area.y));
-    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
-    draw.setColorAlpha(cr, 0, dim);
-    c.cairo_paint(cr);
-    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
-
     var empty = true;
     for (o.tiles.items) |tile| if (tile.screen == screen) {
         empty = false;
@@ -775,6 +997,11 @@ fn drawScreen(o: *Overview, screen: *Screen) !*draw.Canvas {
     return canvas;
 }
 
+fn opacityOf(o: *const Overview, window: *const Window) f64 {
+    if (o.drag) |drag| if (drag.window == window) return 0.25;
+    return if (window.minimized) 0.5 else 1;
+}
+
 /// Draw the workspaces and show everything.
 fn finishScreen(o: *const Overview, screen: *Screen, canvas: *draw.Canvas) !void {
     const area = screen.output.usable;
@@ -782,12 +1009,45 @@ fn finishScreen(o: *const Overview, screen: *Screen, canvas: *draw.Canvas) !void
     c.cairo_translate(canvas.cr, @floatFromInt(-area.x), @floatFromInt(-area.y));
     for (screen.thumbs.items) |thumb| try o.drawThumb(canvas, screen, thumb);
     c.cairo_restore(canvas.cr);
+    canvas.attach(screen.front.surface);
+
+    const glides = (!screen.mapped or screen.leaving) and wm.alpha_modifier != null;
+    for (screen.pictures.items) |picture| picture.used = false;
+    for (o.tiles.items) |tile| {
+        if (tile.screen != screen) continue;
+        const window = tile.window;
+        const to: Picture.Place = .init(tile.box, o.opacityOf(window));
+        const picture = screen.pictureOf(window) orelse blk: {
+            const from = if (screen.blinked) null else screen.windowPlace(window);
+            const new = try addPicture(screen, window, from orelse to.gone());
+            if (glides and (from == null or !new.useLarge())) try new.drawSmall(tile.box.w, tile.box.h, to.opacity);
+            break :blk new;
+        };
+        picture.used = true;
+        picture.to = to;
+        if (!glides) try picture.settle();
+    }
+    var i = screen.pictures.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (!screen.pictures.items[i].used) screen.pictures.swapRemove(i).destroy();
+    }
+    screen.leaving = false;
+    if (glides) {
+        try screen.startGlide();
+    } else {
+        screen.shade = 1;
+        screen.front_opacity = 1;
+    }
 
     screen.node.setPosition(area.x, area.y);
     if (!screen.mapped) screen.node.placeTop();
     screen.mapped = true;
+    screen.viewport.setDestination(area.w, area.h);
+    screen.surface.attach(screen.buffer, 0, 0);
+    screen.surface.damageBuffer(0, 0, 1, 1);
     screen.shell.syncNextCommit();
-    canvas.commit(screen.surface);
+    screen.commit();
 }
 
 /// What the user has typed, or a hint.
@@ -846,23 +1106,12 @@ fn drawLabel(canvas: *draw.Canvas, text: []const u8, icon: ?*c.cairo_surface_t, 
     canvas.text(text, config.font, 1, color, box.x + padding + icon_w, y, text_w + 1, h);
 }
 
-fn drawPicture(canvas: *draw.Canvas, window: *const Window, box: Rect, radius: f64, opacity: f64) void {
-    if (window.picture) |picture| {
-        canvas.image(picture, box, radius, opacity);
-    } else canvas.roundRect(wm.config().switcher.selected_bg, box, radius);
-}
-
+/// The edge and the title of a picture.
 fn drawTile(o: *const Overview, canvas: *draw.Canvas, tile: Tile) !void {
     const config = &wm.config().switcher;
     const window = tile.window;
     const app = try wm.icons.get(window.app_id orelse "");
-    const dragged = if (o.drag) |drag| drag.window == window else false;
     const selected = window == o.selected;
-    drawPicture(canvas, window, tile.box, 8, if (dragged) 0.25 else if (window.minimized) 0.5 else 1);
-    if (window.picture == null) if (app.icon) |icon| {
-        const size: Rect = .{ .w = Icons.size, .h = Icons.size };
-        canvas.image(icon, size.centeredIn(tile.box), 0, 1);
-    };
     canvas.outline(config.fg, 0.15, tile.box, 8, 1);
     if (selected) {
         const around: Rect = .{ .x = tile.box.x - 5, .y = tile.box.y - 5, .w = tile.box.w + 10, .h = tile.box.h + 10 };
@@ -896,7 +1145,7 @@ fn drawThumb(o: *const Overview, canvas: *draw.Canvas, screen: *const Screen, th
     for ([_]bool{ false, true }) |pinned| for (wm.stack.items) |window| {
         if (!inWorkspace(window, thumb.ws) or (window.pinned() != .none) != pinned) continue;
         const place = inThumb(window, box);
-        drawPicture(canvas, window, place, 2, 1);
+        Picture.drawWindow(canvas, window, place, 2, 1);
         canvas.outline(config.fg, 0.25, place, 2, 1);
     };
     c.cairo_restore(cr);
@@ -937,7 +1186,7 @@ fn drawDrag(drag: *Drag) !void {
             .canvas = try .create(wm.shm, box.w, box.h),
         };
         const s = &drag.surface.?;
-        drawPicture(&s.canvas, window, box, 8, 0.9);
+        Picture.drawWindow(&s.canvas, window, box, 8, 0.9);
         s.canvas.outline(wm.config().switcher.accent, 1, box, 8, 2);
         const region = try wm.compositor.createRegion();
         defer region.destroy();

@@ -102,6 +102,12 @@ pub fn setSize(p: *Previews, item: Switcher.Item, w: i32, h: i32) void {
     if (capture.taken) capture.keep() catch |err| log.err("no preview: {t}", .{err});
 }
 
+/// The last picture of a window in full size, and the part of it which shows the window.
+pub fn large(p: *Previews, window: *Window) ?struct { buffer: *wl.Buffer, part: Rect } {
+    const capture = p.captureOf(.{ .window = window }) orelse return null;
+    return .{ .buffer = (capture.buffer orelse return null).obj, .part = capture.part orelse return null };
+}
+
 /// There was a picture since `start`, or there will be none.
 pub fn isTaken(p: *Previews, item: Switcher.Item) bool {
     return if (p.captureOf(item)) |capture| capture.taken else true;
@@ -180,6 +186,8 @@ const Capture = struct {
     /// Null if pictures are not possible yet, or not anymore.
     format: ?wl.Shm.Format = null,
     buffer: ?Buffer = null,
+    /// The part of the buffer which is shown, null if there is no picture in it.
+    part: ?Rect = null,
     /// How the output is turned, its pictures are not.
     transform: wl.Output.Transform = .normal,
     /// There was a picture since the switcher was opened.
@@ -201,6 +209,7 @@ const Capture = struct {
         buffer.obj.destroy();
         buffer.shared.close();
         self.buffer = null;
+        self.part = null;
     }
 
     fn handleSession(_: *ext.ImageCopyCaptureSessionV1, event: ext.ImageCopyCaptureSessionV1.Event, self: *Capture) void {
@@ -272,6 +281,7 @@ const Capture = struct {
         const sideways = draw.isSideways(self.transform);
         const order = byteOrder(self.format orelse return).?;
         const part = self.visiblePart(buffer, order);
+        self.part = part;
         const part_w, const part_h = if (sideways) .{ part.h, part.w } else .{ part.w, part.h };
         const box = if (self.size) |size|
             Switcher.shrinkInto(part_w, part_h, size[0], size[1])

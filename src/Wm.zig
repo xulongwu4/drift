@@ -72,9 +72,12 @@ running: bool = true,
 
 display: *wl.Display,
 compositor: *wl.Compositor,
+subcompositor: *wl.Subcompositor,
 shm: *wl.Shm,
 viewporter: *wp.Viewporter,
 single_pixel: *wp.SinglePixelBufferManagerV1,
+/// The compositor can lack this, then the overview appears without an animation.
+alpha_modifier: ?*wp.AlphaModifierV1,
 cursor_shape: ?*wp.CursorShapeManagerV1,
 registry: *wl.Registry,
 obj: *river.WindowManagerV1,
@@ -657,6 +660,8 @@ fn focusTowards(w: *Wm, dir: Direction) void {
 
 pub fn run(w: *Wm, action: cfg.Action, mods: cfg.Modifiers) void {
     if (w.overview.open and w.overview.run(action)) return;
+    // The windows must be back before anything happens to them.
+    if (w.overview.leaving and action != .overview) w.overview.finish();
     switch (action) {
         .spawn => |command| w.spawn(command),
         .restore => w.restoreLast(),

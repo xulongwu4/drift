@@ -234,9 +234,11 @@ fn readAll(arena: std.mem.Allocator, fd: i32) ![]const u8 {
 
 const Globals = struct {
     compositor: ?*wl.Compositor = null,
+    subcompositor: ?*wl.Subcompositor = null,
     shm: ?*wl.Shm = null,
     viewporter: ?*wp.Viewporter = null,
     single_pixel: ?*wp.SinglePixelBufferManagerV1 = null,
+    alpha_modifier: ?*wp.AlphaModifierV1 = null,
     cursor_shape: ?*wp.CursorShapeManagerV1 = null,
     wm: ?*river.WindowManagerV1 = null,
     xkb_bindings: ?*river.XkbBindingsV1 = null,
@@ -295,9 +297,11 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
         .autostart = autostart,
         .display = display,
         .compositor = globals.compositor orelse return error.MissingProtocol,
+        .subcompositor = globals.subcompositor orelse return error.MissingProtocol,
         .shm = globals.shm orelse return error.MissingProtocol,
         .viewporter = globals.viewporter orelse return error.MissingProtocol,
         .single_pixel = globals.single_pixel orelse return error.MissingProtocol,
+        .alpha_modifier = globals.alpha_modifier,
         .cursor_shape = globals.cursor_shape,
         .registry = registry,
         .obj = river_wm,

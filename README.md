@@ -183,7 +183,7 @@ arrow keys and Return, or click. Escape cancels.
 ### The overview
 
 Super+a shows pictures of all windows of the workspace on every monitor, and above them small versions of the
-workspaces.
+workspaces. The pictures glide from the windows to their places, and back when it closes.
 
 - Click a window to go to it, or use the arrow keys and Return. Escape goes back.
 - Type a part of a title or of the name of an application to see only those windows. The field is on the monitor with

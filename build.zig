@@ -9,6 +9,7 @@ pub fn build(b: *std.Build) void {
     const scanner = Scanner.create(b, .{});
     scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
     scanner.addSystemProtocol("staging/single-pixel-buffer/single-pixel-buffer-v1.xml");
+    scanner.addSystemProtocol("staging/alpha-modifier/alpha-modifier-v1.xml");
     scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
     scanner.addSystemProtocol("staging/ext-idle-notify/ext-idle-notify-v1.xml");
@@ -32,6 +33,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("wl_seat", 5);
     scanner.generate("wp_viewporter", 1);
     scanner.generate("wp_single_pixel_buffer_manager_v1", 1);
+    scanner.generate("wp_alpha_modifier_v1", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 1);
     scanner.generate("ext_idle_notifier_v1", 1);
     scanner.generate("ext_session_lock_manager_v1", 1);

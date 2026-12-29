@@ -193,10 +193,14 @@ pub const Canvas = struct {
     }
 
     pub fn commit(canvas: *Canvas, surface: *wl.Surface) void {
+        canvas.attach(surface);
+        surface.commit();
+    }
+
+    pub fn attach(canvas: *Canvas, surface: *wl.Surface) void {
         c.cairo_surface_flush(canvas.cairo_surface);
         surface.attach(canvas.buffer, 0, 0);
         surface.damageBuffer(0, 0, canvas.w, canvas.h);
-        surface.commit();
     }
 };
 
