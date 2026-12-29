@@ -246,9 +246,11 @@ fn publishTo(client: *Client) void {
     defer line.deinit();
     var buffer: [cfg.workspace_count]WorkspaceItem = undefined;
     var items: std.ArrayList(WorkspaceItem) = .initBuffer(&buffer);
-    const class = writeTopic(client, &text.writer, &items) catch return;
+    var alt: ?[]const u8 = null;
+    const class = writeTopic(client, &text.writer, &items, &alt) catch return;
     const state = .{
         .text = text.written(),
+        .alt = alt,
         .class = class,
         .workspaces = if (client.topic == .workspaces) items.items else null,
     };
@@ -259,7 +261,8 @@ fn publishTo(client: *Client) void {
     reply(client, line.written());
 }
 
-fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(WorkspaceItem)) ![]const u8 {
+/// Returns the class. `alt` is for the icon.
+fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(WorkspaceItem), alt: *?[]const u8) ![]const u8 {
     switch (client.topic.?) {
         .mode => {
             if (wm.mode != 0) try w.writeAll(wm.modeName());
@@ -271,6 +274,10 @@ fn writeTopic(client: *const Client, w: *std.Io.Writer, items: *std.ArrayList(Wo
             const output = window.workspace.output orelse return "empty";
             if (client.output.len > 0 and !std.mem.eql(u8, client.output, output.name orelse "")) return "empty";
             try w.writeAll(window.title orelse window.app_id orelse "");
+            alt.* = switch (window.pinned()) {
+                .none => null,
+                else => |pin| @tagName(pin),
+            };
             return "focused";
         },
         .workspaces => {

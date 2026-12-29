@@ -1,5 +1,5 @@
-//! What the window manager draws around a window: the titlebar, the shadow and
-//! an invisible surface around the window which can be dragged to resize it.
+//! What the window manager draws around a window: the titlebar, the shadow, the badge of pinned
+//! windows and an invisible surface around the window which can be dragged to resize it.
 const Decoration = @This();
 
 const std = @import("std");
@@ -9,6 +9,7 @@ const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const river = wayland.client.river;
 
+const Badge = @import("Badge.zig");
 const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
 const draw = @import("draw.zig");
@@ -39,6 +40,8 @@ handle_buffer: *wl.Buffer,
 handle_rect: ?geometry.Rect = null,
 
 shadow: Shadow,
+/// Made when the window is pinned first.
+badge: ?Badge = null,
 
 const Drawn = struct {
     w: i32,
@@ -79,6 +82,7 @@ pub fn destroy(d: *Decoration) void {
     d.handle_surface.destroy();
     d.handle_buffer.destroy();
     d.shadow.destroy();
+    if (d.badge) |*badge| badge.destroy();
     wm.gpa.destroy(d);
 }
 
@@ -87,6 +91,8 @@ pub fn render(d: *Decoration) !void {
     try d.renderBar();
     d.renderHandle();
     try d.shadow.render(d.window);
+    if (d.badge == null and d.window.pinned() != .none) d.badge = try Badge.create(d.window);
+    if (d.badge) |*badge| try badge.render(d.window);
 }
 
 fn renderBar(d: *Decoration) !void {
@@ -149,7 +155,7 @@ fn renderBar(d: *Decoration) !void {
     d.drawn = want;
 }
 
-fn drawCircle(cr: *c.cairo_t, x: f64, y: f64, radius: f64, color: u32, opacity: f64) void {
+pub fn drawCircle(cr: *c.cairo_t, x: f64, y: f64, radius: f64, color: u32, opacity: f64) void {
     c.cairo_new_path(cr);
     c.cairo_arc(cr, x, y, radius, 0, 2 * std.math.pi);
     draw.setColorAlpha(cr, color, opacity);

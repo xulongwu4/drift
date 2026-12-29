@@ -96,6 +96,9 @@ workspace is open. Otherwise that workspace has the class `urgent` until the win
 This needs a River that offers the protocol in `protocol/zigwm-attention-v1.xml`, because River 0.5.2 does
 not tell window managers about it.
 
+If the focused window is pinned, `zig-wm watch title` has `workspace` or `everywhere` as `alt`, which
+`format-icons` can turn into an icon.
+
 ### Idle and sleep
 
 `zig-wm idle` replaces programs like swayidle:
@@ -172,6 +175,7 @@ arrow keys and Return, or click. Escape cancels.
 | Super+1..0, Super+Shift+1..0 | Show a workspace on all monitors, move the window to it |
 | Super+q | Close |
 | Super+d | Show the desktop |
+| Super+t, Super+Shift+t | Keep the window on top, on all workspaces |
 | Super+Escape, Super+Shift+e | Reload the configuration, log out |
 | Super+left/right mouse button | Move, resize |
 

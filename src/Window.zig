@@ -48,6 +48,7 @@ awaiting: bool = false,
 /// window does not take the exact size.
 anchor: geometry.Edges = .{},
 titlebar_rule: ?bool = null,
+pin: config.Pin = .none,
 
 /// Content geometry while floating, in the global coordinate space.
 float: Rect = .{},
@@ -159,6 +160,24 @@ pub fn setMinimized(window: *Window, minimized: bool) void {
     }
 }
 
+/// Dialogs are pinned like the window they belong to.
+pub fn pinned(window: *const Window) config.Pin {
+    const parent = window.parent orelse return window.pin;
+    return @fromBackingInt(@intCast(@max(@backingInt(window.pin), @backingInt(parent.pinned()))));
+}
+
+/// Pin or unpin the window together with the windows it belongs to.
+pub fn togglePin(window: *Window, pin: config.Pin) void {
+    const new: config.Pin = if (window.pinned() == pin) .none else pin;
+    var last = window;
+    last.pin = new;
+    while (last.parent) |parent| {
+        last = parent;
+        last.pin = new;
+    }
+    wm.raise(last);
+}
+
 /// Keep the floating window, including its frame, inside the output.
 pub fn fitFloat(window: *Window) void {
     const area = if (window.workspace.output) |output| output.usable else window.workspace.area;
@@ -202,6 +221,7 @@ pub fn setup(window: *Window) void {
         if (rule.minimized) |m| window.setMinimized(m);
         if (rule.focus) |f| take_focus = f;
         if (rule.titlebar) |t| window.titlebar_rule = t;
+        if (rule.pinned) |p| window.pin = p;
         if (rule.position) |p| position = p;
         if (rule.size) |size| {
             const output = window.workspace.output orelse wm.active_output orelse continue;

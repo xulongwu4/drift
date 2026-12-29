@@ -169,6 +169,7 @@ pub const Config = struct {
         /// If false, the window does not take the focus when it opens.
         focus: ?bool = null,
         titlebar: ?bool = null,
+        pinned: ?Pin = null,
     };
 
     pub const Bind = struct {
@@ -183,6 +184,14 @@ pub const Config = struct {
     pub const Mode = struct { name: []const u8, binds: []const Bind };
 };
 
+pub const Pin = enum {
+    none,
+    /// Above the other windows of its workspace. A fullscreen window still covers it.
+    workspace,
+    /// The same, and it comes along when another workspace is opened.
+    everywhere,
+};
+
 pub const Action = union(enum) {
     /// Run a shell command.
     spawn: []const u8,
@@ -192,6 +201,8 @@ pub const Action = union(enum) {
     restore,
     toggle_maximize,
     toggle_fullscreen,
+    /// Keep the window above the others, or stop that.
+    toggle_pin: Pin,
     place: Placement,
     /// Move through the placements like Super+Arrow on other desktops.
     tile: Direction,
@@ -419,10 +430,11 @@ test "parse a configuration" {
         \\.{
         \\    .gaps = 5,
         \\    .outputs = .{.{ .name = "DP-3", .transform = .@"90", .position = .{ 1080, 1440 } }},
-        \\    .rules = .{.{ .app_id = "mpv", .workspace = 9, .size = .{ .percent = .{ 40, 50 } } }},
+        \\    .rules = .{.{ .app_id = "mpv", .workspace = 9, .size = .{ .percent = .{ 40, 50 } }, .pinned = .everywhere }},
         \\    .binds = .{
         \\        .{ .key = "super+Return", .do = .{ .spawn = "ghostty" } },
         \\        .{ .key = "super+q", .do = .close },
+        \\        .{ .key = "super+t", .do = .{ .toggle_pin = .workspace } },
         \\        .{ .key = "alt+Tab", .do = .{ .switcher = .{} } },
         \\        .{ .key = "super+w", .do = .{ .mode = "window" } },
         \\    },
@@ -432,6 +444,8 @@ test "parse a configuration" {
     defer loaded.deinit();
     try std.testing.expectEqual(5, loaded.config.gaps);
     try std.testing.expectEqualStrings("ghostty", loaded.config.binds[0].do.spawn);
+    try std.testing.expectEqual(.workspace, loaded.config.binds[2].do.toggle_pin);
+    try std.testing.expectEqual(.everywhere, loaded.config.rules[0].pinned.?);
     try std.testing.expectEqual(1080, loaded.config.outputs[0].position.?[0]);
 }
 

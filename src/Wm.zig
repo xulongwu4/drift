@@ -87,7 +87,7 @@ shared_number: u8 = 1,
 outputs: std.ArrayList(*Output) = .empty,
 /// In the order of creation.
 windows: std.ArrayList(*Window) = .empty,
-/// From bottom to top.
+/// Most recently raised last. Pinned windows are shown above the others.
 stack: std.ArrayList(*Window) = .empty,
 /// Most recently focused first.
 recent: std.ArrayList(*Window) = .empty,
@@ -179,6 +179,7 @@ fn manage(w: *Wm) void {
         if (output.workspace) |ws| ws.setArea(output.usable);
     }
     for (w.windows.items) |window| if (window.new) window.setup();
+    w.carryPinned();
     if (w.focused) |window| if (!window.visible()) w.refocus();
     for (w.windows.items) |window| {
         if (window.visible()) window.attention_serial = 0;
@@ -215,7 +216,9 @@ fn render(w: *Wm) void {
     for (w.outputs.items) |output| output.desktop.render(output.usable);
     for (w.windows.items) |window| window.render();
     if (w.stack_dirty) {
-        for (w.stack.items) |window| window.node.placeTop();
+        for ([_]bool{ false, true }) |pinned| for (w.stack.items) |window| {
+            if ((window.pinned() != .none) == pinned) window.node.placeTop();
+        };
         w.stack_dirty = false;
     }
     w.switcher.render() catch |err| log.err("failed to draw the switcher: {t}", .{err});
@@ -479,6 +482,26 @@ pub fn moveToWorkspace(w: *Wm, window: *Window, ws: *Workspace) void {
     for (w.windows.items) |child| if (child.parent == window) w.moveToWorkspace(child, ws);
 }
 
+/// Bring the windows which are pinned everywhere to the workspace that was opened. They count as raised
+/// before all others, so that a fullscreen window there still covers them.
+fn carryPinned(w: *Wm) void {
+    const active = w.active_output orelse return;
+    var carried = false;
+    var i = w.stack.items.len;
+    for (0..w.stack.items.len) |_| {
+        i -= 1;
+        const window = w.stack.items[i];
+        const old = window.workspace;
+        if (old.output != null or window.pinned() != .everywhere) continue;
+        relocate(window, (old.part_of orelse active).workspace orelse continue);
+        carried = true;
+        _ = w.stack.orderedRemove(i);
+        w.stack.insertAssumeCapacity(0, window);
+        i += 1;
+    }
+    if (carried and w.focused == null) w.refocus();
+}
+
 // Windows
 
 pub fn removeWindow(w: *Wm, window: *Window) void {
@@ -509,6 +532,7 @@ pub fn raise(w: *Wm, window: *Window) void {
     }
 }
 
+/// The window which was raised last, not counting pinned windows above it.
 pub fn topWindow(w: *Wm, ws: *Workspace) ?*Window {
     var it = std.mem.reverseIterator(w.stack.items);
     while (it.next()) |window| {
@@ -651,6 +675,7 @@ fn runOnWindow(w: *Wm, action: cfg.Action, window: *Window) void {
         .minimize => window.setMinimized(true),
         .toggle_maximize => window.toggleMaximized(),
         .toggle_fullscreen => window.fullscreen = !window.fullscreen,
+        .toggle_pin => |pin| window.togglePin(pin),
         .place => |placement| {
             window.fullscreen = false;
             window.placement = placement;
@@ -674,7 +699,7 @@ fn runOnWindow(w: *Wm, action: cfg.Action, window: *Window) void {
             w.moveToWorkspace(window, ws);
             w.focusAndRaise(window);
         },
-        .move_to_workspace => |n| {
+        .move_to_workspace => |n| if (window.pinned() != .everywhere) {
             w.moveToWorkspace(window, w.sibling(window.workspace, n));
             if (window.workspace.number != w.activeWorkspace().number) w.refocus();
         },

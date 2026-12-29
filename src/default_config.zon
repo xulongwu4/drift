@@ -23,6 +23,9 @@
         .{ .key = "super+n", .do = .minimize },
         .{ .key = "super+shift+n", .do = .restore },
         .{ .key = "super+d", .do = .show_desktop },
+        // Keep the window above the others on its workspace, or on all of them.
+        .{ .key = "super+t", .do = .{ .toggle_pin = .workspace } },
+        .{ .key = "super+shift+t", .do = .{ .toggle_pin = .everywhere } },
         // Up maximizes, down restores and then minimizes, left and right snap to halves.
         .{ .key = "super+Left", .do = .{ .tile = .left } },
         .{ .key = "super+Down", .do = .{ .tile = .down } },
