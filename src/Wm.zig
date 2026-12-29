@@ -112,6 +112,7 @@ seat: Seat = .{},
 switcher: Switcher = .{},
 overview: Overview = .{},
 stage_timer: i32 = -1,
+wallpaper_timer: i32 = -1,
 previews: Previews = .{},
 nudge: Nudge = .{},
 icons: Icons = .{},
@@ -233,6 +234,7 @@ fn render(w: *Wm) void {
         w.stack_dirty = false;
     }
     for (w.outputs.items) |output| if (output.stage) |stage| stage.render();
+    for (w.outputs.items) |output| output.wallpaper.update(output);
     w.overview.render() catch |err| log.err("failed to draw the overview: {t}", .{err});
     w.switcher.render() catch |err| log.err("failed to draw the switcher: {t}", .{err});
     w.nudge.render() catch |err| log.err("failed to redraw the shared output: {t}", .{err});
@@ -747,7 +749,6 @@ pub fn setConfig(w: *Wm, loaded: cfg.Loaded) void {
     w.switcher.finish(false);
     w.overview.finish();
     Stage.finishAll();
-    for (w.outputs.items) |output| output.dropWallpaper();
     const workspaces = w.config().workspaces;
     w.loaded.deinit();
     w.loaded = loaded;

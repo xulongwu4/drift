@@ -207,6 +207,9 @@ workspaces.
 - Click a workspace to see its windows. Click beside the windows to open it.
 - Middle click a window to close it, or press Delete.
 
+The small workspaces show the wallpaper. zig-wm takes a new picture of it when a monitor has had no windows for a
+second.
+
 ## Test
 
 `zig build test` runs the unit tests.

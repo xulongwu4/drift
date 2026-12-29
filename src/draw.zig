@@ -347,6 +347,20 @@ pub fn upright(picture: *c.cairo_surface_t, transform: wl.Output.Transform) !*c.
     return result;
 }
 
+/// Whether the middle of a picture is black. There can be a bar at the edges.
+pub fn isBlack(picture: *c.cairo_surface_t) bool {
+    c.cairo_surface_flush(picture);
+    const w: usize = @intCast(c.cairo_image_surface_get_width(picture));
+    const h: usize = @intCast(c.cairo_image_surface_get_height(picture));
+    const stride: usize = @intCast(c.cairo_image_surface_get_stride(picture));
+    const data = c.cairo_image_surface_get_data(picture) orelse return true;
+    for (h / 4..h - h / 4) |y| {
+        const row: [*]align(1) const u32 = @ptrCast(data + y * stride);
+        for (row[w / 4 .. w - w / 4]) |pixel| if (pixel & 0xffffff != 0) return false;
+    }
+    return true;
+}
+
 /// Written with vectors because the compiler does not find them by itself, which
 /// makes shrink() four times slower.
 fn addScaled(sums: []f32, values: []const u8, factor: f32) void {
@@ -447,6 +461,23 @@ fn testShrink(pixels: []const u8, w: i32, h: i32, to_w: i32, to_h: i32, order: O
         const columns: usize = @intCast(to_w);
         try std.testing.expectEqual(pixel, data[i / columns * stride + i % columns]);
     }
+}
+
+test "a picture with nothing but a bar is black" {
+    const picture = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 40, 20).?;
+    defer c.cairo_surface_destroy(picture);
+    const cr = c.cairo_create(picture).?;
+    defer c.cairo_destroy(cr);
+    setColor(cr, 0x000000);
+    c.cairo_paint(cr);
+    setColor(cr, 0xffffff);
+    c.cairo_rectangle(cr, 0, 0, 40, 3);
+    c.cairo_fill(cr);
+    try std.testing.expect(isBlack(picture));
+    setColor(cr, 0x000100);
+    c.cairo_rectangle(cr, 20, 10, 1, 1);
+    c.cairo_fill(cr);
+    try std.testing.expect(!isBlack(picture));
 }
 
 test "a smaller image is the average of the pixels it covers" {

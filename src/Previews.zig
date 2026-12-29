@@ -13,6 +13,7 @@ const Rect = @import("geometry.zig").Rect;
 const Output = @import("Output.zig");
 const Stage = @import("Stage.zig");
 const Switcher = @import("Switcher.zig");
+const Wallpaper = @import("Wallpaper.zig");
 const Window = @import("Window.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
@@ -118,6 +119,16 @@ pub fn takeOne(p: *Previews, window: *Window, effect: *Stage.Effect) ?*Capture {
     return new;
 }
 
+/// Take one picture of an output for the overview. The caller has to destroy it. Null if that is not possible.
+pub fn takeWallpaper(p: *Previews, output: *Output) ?*Capture {
+    const new = p.open(.{ .output = output }) catch |err| {
+        log.err("no wallpaper: {t}", .{err});
+        return null;
+    } orelse return null;
+    new.wallpaper = true;
+    return new;
+}
+
 /// There was a picture since `start`, or there will be none.
 pub fn isTaken(p: *Previews, item: Switcher.Item) bool {
     return if (p.captureOf(item)) |capture| capture.taken else true;
@@ -191,6 +202,8 @@ pub const Capture = struct {
     item: Switcher.Item,
     /// The animation which the picture is for. It uses only the first one, in full size.
     effect: ?*Stage.Effect = null,
+    /// It is for `Wallpaper`.
+    wallpaper: bool = false,
     session: *ext.ImageCopyCaptureSessionV1,
     frame: ?*ext.ImageCopyCaptureFrameV1 = null,
     w: i32 = 0,
@@ -301,6 +314,7 @@ pub const Capture = struct {
 
     fn keep(self: *Capture) !void {
         const buffer = self.buffer orelse return;
+        if (self.wallpaper and !Wallpaper.isFree(self.item.output)) return;
         const sideways = draw.isSideways(self.transform);
         const order = byteOrder(self.format orelse return).?;
         const part = self.visiblePart(buffer, order);
@@ -321,7 +335,7 @@ pub const Capture = struct {
         const picture = try draw.upright(small, self.transform);
         const place = switch (self.item) {
             .window => |window| &window.picture,
-            .output => |output| if (wm.overview.open) &output.wallpaper else &output.picture,
+            .output => |output| if (self.wallpaper or wm.overview.open) &output.wallpaper.picture else &output.picture,
         };
         if (place.*) |old| c.cairo_surface_destroy(old);
         place.* = picture;

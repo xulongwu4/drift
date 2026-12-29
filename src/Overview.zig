@@ -929,16 +929,14 @@ fn addPicture(screen: *Screen, window: *Window, now: Picture.Place) !*Picture {
     return picture;
 }
 
-/// The first time, the wallpaper is visible for a moment before the overview covers it, because only then can
-/// there be a picture of it. Without windows this costs nothing, so then there is always a new one.
+/// If there is no picture of the wallpaper yet, it is visible for a moment before the overview covers it. Without
+/// windows this costs nothing, so then there is always a new one.
 fn hasWallpaper(screen: *Screen) bool {
     const output = screen.output;
     const item: Switcher.Item = .{ .output = output };
     if (screen.wallpaper == .unknown) {
-        const bare = for (wm.windows.items) |window| {
-            if (window.visible() and window.workspace.output == output) break false;
-        } else true;
-        if (output.wallpaper == null or bare) {
+        const bare = !output.hasWindows();
+        if (output.wallpaper.picture == null or bare) {
             // The windows are hidden before River gets to this.
             wm.previews.include(item);
             screen.wallpaper = .asked;
@@ -1185,7 +1183,7 @@ fn drawThumb(o: *const Overview, canvas: *draw.Canvas, screen: *const Screen, th
     c.cairo_save(cr);
     draw.roundPath(cr, box, 8, 0);
     c.cairo_clip(cr);
-    if (screen.output.wallpaper) |wallpaper| {
+    if (screen.output.wallpaper.picture) |wallpaper| {
         const all = screen.output.rect;
         const part = screen.output.usable;
         canvas.image(wallpaper, .{

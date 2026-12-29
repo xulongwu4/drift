@@ -10,6 +10,7 @@ const workspace_count = @import("config.zig").workspace_count;
 const Desktop = @import("Desktop.zig");
 const Rect = @import("geometry.zig").Rect;
 const Stage = @import("Stage.zig");
+const Wallpaper = @import("Wallpaper.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
@@ -29,8 +30,7 @@ rect: Rect = .{},
 usable: Rect = .{},
 /// A small picture of the content for the picker, from the last time it was open.
 picture: ?*c.cairo_surface_t = null,
-/// The same without windows, for the overview.
-wallpaper: ?*c.cairo_surface_t = null,
+wallpaper: Wallpaper = .{},
 
 pub fn create(obj: *river.OutputV1) !*Output {
     const output = try wm.gpa.create(Output);
@@ -54,14 +54,15 @@ pub fn destroy(output: *Output) void {
     if (output.wl_output) |wl_output| wl_output.release();
     if (output.name) |name| wm.gpa.free(name);
     if (output.picture) |picture| c.cairo_surface_destroy(picture);
-    output.dropWallpaper();
+    output.wallpaper.drop();
     wm.gpa.destroy(output);
 }
 
-/// The wallpaper can be different from now on.
-pub fn dropWallpaper(output: *Output) void {
-    if (output.wallpaper) |wallpaper| c.cairo_surface_destroy(wallpaper);
-    output.wallpaper = null;
+pub fn hasWindows(output: *const Output) bool {
+    for (wm.windows.items) |window| {
+        if (window.visible() and window.workspace.output == output) return true;
+    }
+    return false;
 }
 
 fn handleEvent(_: *river.OutputV1, event: river.OutputV1.Event, output: *Output) void {
@@ -81,7 +82,7 @@ fn handleEvent(_: *river.OutputV1, event: river.OutputV1.Event, output: *Output)
             output.rect.w = args.width;
             output.rect.h = args.height;
             output.usable = output.rect;
-            output.dropWallpaper();
+            output.wallpaper.drop();
         },
     }
 }
