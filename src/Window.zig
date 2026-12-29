@@ -10,6 +10,7 @@ const Rect = geometry.Rect;
 const Placement = geometry.Placement;
 const Decoration = @import("Decoration.zig");
 const Output = @import("Output.zig");
+const Picture = @import("Picture.zig");
 const Stage = @import("Stage.zig");
 const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
@@ -260,7 +261,8 @@ pub fn setup(window: *Window) void {
 /// Start an animation if the window is about to change. Must be called during a manage sequence.
 fn animate(window: *Window) void {
     if (window.effect) |effect| {
-        if (window.workspace.output != effect.stage.output) effect.drop() else if (effect.holds()) return;
+        // While it is asking, this manage sequence sends the change for which it exists.
+        if (window.workspace.output != effect.stage.output) effect.drop() else if (effect.holds() or effect.state == .asking) return;
     }
     const minimized = window.minimized != window.sent.minimized;
     window.sent.minimized = window.minimized;
@@ -310,7 +312,9 @@ pub fn manage(window: *Window) void {
     // River shows a fullscreen window above all others, so the window leaves
     // fullscreen for as long as another window is raised above it.
     const on_top = !window.minimized and !wm.overview.shown and wm.topWindow(window.workspace) == window;
-    const fullscreen = if (window.fullscreen and on_top) output else null;
+    // Until its edges are there, it is a normal window with the size of the output.
+    const grows = if (window.effect) |effect| effect.edges() != null else false;
+    const fullscreen = if (window.fullscreen and on_top and !grows) output else null;
     if (window.sent.fullscreen != fullscreen) {
         if (fullscreen) |o| window.obj.fullscreen(o.obj) else window.obj.exitFullscreen();
         window.sent.fullscreen = fullscreen;
@@ -343,6 +347,7 @@ pub fn manage(window: *Window) void {
 
     const rect = window.target();
     window.propose(.{ rect.w, rect.h });
+    if (window.effect) |effect| effect.sent();
 }
 
 fn propose(window: *Window, size: [2]i32) void {
@@ -382,13 +387,29 @@ pub fn render(window: *Window) void {
     }
     window.x = rect.x;
     window.y = rect.y;
-    const position: [2]i32 = .{ rect.x + if (offset) |o| o.x else 0, rect.y };
+    const edges = if (window.effect) |effect| effect.edges() else null;
+    const position: [2]i32 = if (edges) |now|
+        .{ Picture.round(now.x), Picture.round(now.y) }
+    else
+        .{ rect.x + if (offset) |o| o.x else 0, rect.y };
     if (window.sent.position == null or !std.meta.eql(window.sent.position.?, position)) {
         window.node.setPosition(position[0], position[1]);
         window.sent.position = position;
     }
     // A sliding window must not be visible on the next output.
-    const clip: ?Rect = if (offset) |o| .{
+    const clip: ?Rect = if (edges) |now| blk: {
+        const border = window.frame().border;
+        const top = @max(border, Picture.round(now.bar));
+        const w = Picture.round(now.w);
+        const h = Picture.round(now.h);
+        // The border is around the whole window, which can be larger.
+        break :blk .{
+            .x = -border,
+            .y = -top,
+            .w = border + w + if (w < window.w) 0 else border,
+            .h = top + h + if (h < window.h) 0 else border,
+        };
+    } else if (offset) |o| .{
         .x = o.output.rect.x - position[0],
         .y = o.output.rect.y - position[1],
         .w = o.output.rect.w,

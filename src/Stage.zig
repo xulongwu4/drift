@@ -2,7 +2,9 @@
 //! when it draws. Pictures of windows are subsurfaces below it, because River does not tell surfaces which are covered.
 //!
 //! Workspaces slide with the real windows. River cannot scale windows or make them transparent, so a window that
-//! changes its size, appears or disappears is hidden while a picture of it moves.
+//! appears or disappears is hidden while a picture of it moves. A window that changes its size gets the new one at
+//! once and is cut off where its edges are at the moment. The picture of its old content covers it until the program
+//! had time to draw the new one, and then fades.
 const Stage = @This();
 
 const std = @import("std");
@@ -23,9 +25,14 @@ const Wm = @import("Wm.zig");
 const wm = &@import("main.zig").wm;
 
 const log = std.log.scoped(.stage);
+const round = Picture.round;
 
-/// The window comes back below its picture after this part of the way. The picture then fades.
+/// The window comes back below its picture after this part of the time. The picture then fades.
 const reveal_at = 0.8;
+/// The old content of a window that changes its size fades after this part of the time.
+const old_until = 0.6;
+/// Until then it is as good as opaque. River asks a program to draw only if its window is not covered completely.
+const old_opacity = 0.995;
 const fade_ms = 80;
 /// Nothing waits forever, for example if the output is off. In units of the timer.
 const tick_ms = 50;
@@ -69,8 +76,8 @@ pub const Effect = struct {
     start: ?u32 = null,
     fade: ?u32 = null,
     ticks: u8 = Ticks.picture,
-    /// Where the picture starts.
-    origin: Picture.Place = undefined,
+    /// Where the picture starts. This is known before if another movement was interrupted.
+    origin: ?Picture.Place = null,
 
     pub const Kind = enum { open, close, minimize, restore, resize };
 
@@ -79,8 +86,11 @@ pub const Effect = struct {
         waiting,
         /// There is a picture for the case that the window closes.
         armed,
-        /// The picture replaces the window in the next render sequence.
+        /// The picture appears in the next render sequence.
         ready,
+        /// For River to hear of the new size, and for the window to have it.
+        asking,
+        asked,
         moving,
         /// The window comes back in the next render sequence.
         revealing,
@@ -94,11 +104,26 @@ pub const Effect = struct {
 
     pub fn showsWindow(effect: *const Effect) bool {
         const window = effect.window orelse return false;
+        if (effect.kind == .resize) return window.visible();
         return switch (effect.state) {
             .waiting => effect.kind != .open and effect.kind != .restore,
             .armed, .revealing, .fading => window.visible(),
-            .ready, .moving => false,
+            .ready, .asking, .asked, .moving => false,
         };
+    }
+
+    /// Where the edges of a window are which changes its size.
+    pub fn edges(effect: *const Effect) ?Picture.Place {
+        if (effect.kind != .resize) return null;
+        return (effect.picture orelse return null).now;
+    }
+
+    /// River has heard of the change.
+    pub fn sent(effect: *Effect) void {
+        if (effect.state != .asking) return;
+        // It can have changed again since the picture was made.
+        effect.picture.?.to = effect.goal();
+        effect.enter(.asked);
     }
 
     /// There is a picture now.
@@ -111,7 +136,7 @@ pub const Effect = struct {
     /// The window is gone. If there is a picture of it, let that disappear.
     pub fn windowClosed(effect: *Effect) void {
         const window = effect.window.?;
-        if (window.workspace.output == null or effect.state == .waiting) return effect.drop();
+        if (window.workspace.output == null or effect.state == .waiting or effect.kind == .resize) return effect.drop();
         effect.kind = .close;
         if (effect.picture) |picture| {
             effect.move(picture.now.gone());
@@ -153,7 +178,7 @@ pub const Effect = struct {
         const window = effect.window.?;
         return switch (effect.kind) {
             .minimize => effect.stage.hidden(present(window)),
-            .close => effect.origin.gone(),
+            .close => present(window).gone(),
             .open, .restore, .resize => placeOf(window.target(), window.frame()),
         };
     }
@@ -162,17 +187,22 @@ pub const Effect = struct {
     fn begin(effect: *Effect) !void {
         const large = effect.capture.result() orelse return error.NoPicture;
         const window = effect.window.?;
-        effect.origin = switch (effect.kind) {
-            .minimize, .resize, .close => present(window),
-            .restore => effect.stage.hidden(effect.goal()),
-            .open => effect.goal().gone(),
-        };
         const to = effect.goal();
-        const picture = try Picture.create(window, effect.stage.surface, effect.stage.surface, effect.origin);
+        const from = effect.origin orelse switch (effect.kind) {
+            .minimize, .resize, .close => present(window),
+            .restore => effect.stage.hidden(to),
+            .open => to.gone(),
+        };
+        const picture = try Picture.create(window, effect.stage.surface, effect.stage.surface, from);
         effect.picture = picture;
         picture.useBuffer(large.buffer, large.part);
-        if (effect.origin.bar > 0 or to.bar > 0) try picture.addBar(effect.stage.surface);
+        if (from.bar > 0 or to.bar > 0) try picture.addBar(effect.stage.surface);
         effect.move(to);
+        if (effect.kind == .resize) {
+            try picture.keepSize(effect.stage.surface, large.buffer, large.part, window.w, window.h);
+            picture.fade = old_opacity;
+            effect.enter(.asking);
+        }
         picture.commit(effect.stage.output.rect);
         // Now River can hear of the change.
         wm.markDirty();
@@ -191,9 +221,17 @@ pub const Effect = struct {
     /// Show another moment.
     fn advance(effect: *Effect, time: u32) void {
         const picture = effect.picture orelse return;
+        if (effect.state == .asking or effect.state == .asked) return;
         if (effect.start == null) effect.start = time;
         const part = @min(1, elapsed(effect.start.?, time) / Picture.glide_ms);
         picture.advance(Picture.ease(part));
+        if (picture.crop != null) {
+            picture.fade = @min(old_opacity, (1 - part) / (1 - old_until));
+            // The picture moves in the next render sequence, together with the window.
+            wm.markDirty();
+            if (part == 1) effect.drop();
+            return;
+        }
         const returns = effect.kind != .minimize and effect.kind != .close;
         if (effect.state == .moving) {
             if (returns and part >= reveal_at) {
@@ -354,12 +392,19 @@ pub fn offsetOf(window: *const Window) ?struct { output: *const Output, x: i32 }
 
 /// Animate a change of a window which River does not know yet.
 pub fn change(window: *Window, kind: Effect.Kind) void {
+    var origin: ?Picture.Place = null;
     if (window.effect) |effect| {
-        if (effect.picture == null) return effect.drop();
+        const picture = effect.picture orelse return effect.drop();
         // The window closes later, or not at all.
         if (kind == .close) return;
-        effect.kind = kind;
-        return effect.move(effect.goal());
+        if (effect.kind != .resize) {
+            if (kind == .resize) return effect.drop();
+            effect.kind = kind;
+            return effect.move(effect.goal());
+        }
+        // This needs a picture of the new content.
+        origin = picture.now;
+        effect.drop();
     }
     if (!possible() or wm.alpha_modifier == null) return;
     const output = window.workspace.output orelse return;
@@ -367,7 +412,7 @@ pub fn change(window: *Window, kind: Effect.Kind) void {
     const stage = get(output) catch |err| return log.err("{t}", .{err});
     const effect = wm.gpa.create(Effect) catch Wm.oom();
     const capture = wm.previews.takeOne(window, effect) orelse return wm.gpa.destroy(effect);
-    effect.* = .{ .stage = stage, .window = window, .kind = kind, .capture = capture };
+    effect.* = .{ .stage = stage, .window = window, .kind = kind, .capture = capture, .origin = origin };
     stage.effects.append(wm.gpa, effect) catch Wm.oom();
     window.effect = effect;
 }
@@ -386,6 +431,8 @@ pub fn render(stage: *Stage) void {
                 effect.giveUp();
             },
             .revealing => effect.enter(.fading),
+            .asked => effect.enter(.moving),
+            .moving => if (effect.kind == .resize) effect.picture.?.commit(stage.output.rect),
             else => {},
         }
     }

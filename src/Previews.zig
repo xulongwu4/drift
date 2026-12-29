@@ -207,7 +207,8 @@ pub const Capture = struct {
     /// Largest width and height of the picture, if it is not for the switcher.
     size: ?[2]i32 = null,
 
-    const Buffer = struct { obj: *wl.Buffer, shared: draw.Shared, w: i32, h: i32 };
+    /// `row` is the distance between two rows in pixels.
+    const Buffer = struct { obj: *wl.Buffer, shared: draw.Shared, w: i32, h: i32, row: i32 };
 
     /// The part of the buffer which shows the window.
     pub const Result = struct { buffer: *wl.Buffer, part: Rect };
@@ -248,7 +249,9 @@ pub const Capture = struct {
 
     fn request(self: *Capture) !void {
         const format = self.format orelse return;
-        const stride = self.w * @as(i32, @intCast(byteOrder(format).?.bytes()));
+        // River shows a picture with three bytes per pixel only correctly if every row begins at a multiple of four.
+        const row = std.mem.alignForward(i32, self.w, 4);
+        const stride = row * @as(i32, @intCast(byteOrder(format).?.bytes()));
         if (self.frame != null or self.w == 0 or self.h == 0) return;
         if (self.effect != null and self.taken) return;
         if (self.buffer) |buffer| if (buffer.w != self.w or buffer.h != self.h) self.dropBuffer();
@@ -258,7 +261,7 @@ pub const Capture = struct {
             const pool = try wm.shm.createPool(shared.fd, @intCast(shared.memory.len));
             defer pool.destroy();
             const obj = try pool.createBuffer(0, self.w, self.h, stride, format);
-            self.buffer = .{ .obj = obj, .shared = shared, .w = self.w, .h = self.h };
+            self.buffer = .{ .obj = obj, .shared = shared, .w = self.w, .h = self.h, .row = row };
         }
         const frame = try self.session.createFrame();
         frame.setListener(*Capture, handleFrame, self);
@@ -292,7 +295,7 @@ pub const Capture = struct {
         const w = if (window.w > 0) @min(buffer.w, window.w) else buffer.w;
         const h = if (window.h > 0) @min(buffer.h, window.h) else buffer.h;
         if (w == buffer.w and h == buffer.h) return whole;
-        const margin = draw.emptyMargin(buffer.shared.memory, buffer.w, .{ buffer.w - w, buffer.h - h }, order);
+        const margin = draw.emptyMargin(buffer.shared.memory, buffer.row, .{ buffer.w - w, buffer.h - h }, order);
         return .{ .x = margin[0], .y = margin[1], .w = w, .h = h };
     }
 
@@ -312,7 +315,7 @@ pub const Capture = struct {
         else
             Switcher.pictureSize(part_w, part_h);
         const w, const h = if (sideways) .{ box.h, box.w } else .{ box.w, box.h };
-        const stride = @as(usize, @intCast(buffer.w)) * order.bytes();
+        const stride = @as(usize, @intCast(buffer.row)) * order.bytes();
         const small = try draw.shrink(wm.gpa, buffer.shared.memory, stride, part, w, h, order);
         defer c.cairo_surface_destroy(small);
         const picture = try draw.upright(small, self.transform);
