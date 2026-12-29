@@ -33,6 +33,7 @@ pub const Config = struct {
     /// Shell commands which run once when the session starts.
     autostart: []const []const u8 = &.{},
     idle: Idle = .{},
+    lock: Lock = .{},
     rules: []const Rule = &.{},
     binds: []const Bind = &.{},
     modes: []const Mode = &.{},
@@ -135,11 +136,21 @@ pub const Config = struct {
             /// Seconds without input.
             after: u32,
             /// Shell command which starts the lock screen.
-            run: []const u8,
+            run: []const u8 = "zig-wm lock",
         } = null,
         screens_off: ?struct { after: u32 } = null,
         /// Shell command which runs when the computer wakes up.
         after_sleep: ?[]const u8 = null,
+    };
+
+    /// The lock screen, `zig-wm lock`.
+    pub const Lock = struct {
+        /// A JPEG or PNG file which covers every output. An absolute path, or one that starts with ~/.
+        image: ?[]const u8 = null,
+        /// Used without an image.
+        background: u32 = 0x2e3440,
+        /// Without a size.
+        font: []const u8 = "Sans",
     };
 
     pub const Rule = struct {
@@ -254,6 +265,8 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
         return invalid(message, "strength outside 0-4 for", "shadow");
     const preview_height = config.switcher.preview_height;
     if (preview_height < 40 or preview_height > 600) return invalid(message, "preview_height outside 40-600 for", "switcher");
+    if (config.lock.image) |path| if (!mem.startsWith(u8, path, "/") and !mem.startsWith(u8, path, "~/"))
+        return invalid(message, "not an absolute path", path);
     const idle = &config.idle;
     for ([_]?u32{
         if (idle.lock) |lock| lock.after else null,

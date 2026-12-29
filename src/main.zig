@@ -13,6 +13,7 @@ const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
 const Idle = @import("Idle.zig");
 const Ipc = @import("Ipc.zig");
+const Lock = @import("Lock.zig");
 const Wm = @import("Wm.zig");
 
 pub var wm: Wm = undefined;
@@ -29,6 +30,7 @@ const usage =
     \\       zig-wm activate <id>              switch to a window from that list
     \\       zig-wm pick                       choose a monitor or window to share, for a portal
     \\       zig-wm idle                       lock and turn monitors off when idle, lock before sleep
+    \\       zig-wm lock                       lock the screen, returns when it is locked
     \\
     \\options:
     \\  --config <path>   default: $XDG_CONFIG_HOME/zig-wm/config.zon
@@ -66,9 +68,14 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, command, "pick")) return pick(init, arena);
 
     const idle = std.mem.eql(u8, command, "idle");
-    // It is started in the session, and reads the same file as the window manager.
-    if (idle and config_path == null) config_path = init.environ_map.get("ZIG_WM_CONFIG");
+    const lock = std.mem.eql(u8, command, "lock");
+    // They are started in the session, and read the same file as the window manager.
+    if ((idle or lock) and config_path == null) config_path = init.environ_map.get("ZIG_WM_CONFIG");
     const path = config_path orelse try userPath(init, arena, "zig-wm/config.zon") orelse fail("HOME is not set\n", .{});
+    if (lock) {
+        Lock.run(init, path) catch |err| fail("the screen is not locked: {t}\n", .{err});
+        std.process.exit(0);
+    }
     var message: std.Io.Writer.Allocating = .init(arena);
     var broken = false;
     const loaded = load(init.gpa, init.io, path, &message.writer) catch |err| blk: {
@@ -112,6 +119,16 @@ fn load(gpa: std.mem.Allocator, io: std.Io, path: []const u8, message: *std.Io.W
     };
     defer gpa.free(text);
     return cfg.parse(gpa, text, path, message);
+}
+
+/// The settings of the lock screen. A mistake in the file must not keep the screen unlocked.
+pub fn lockConfig(init: std.process.Init, path: []const u8) cfg.Config.Lock {
+    var message: std.Io.Writer.Allocating = .init(init.gpa);
+    const loaded = load(init.gpa, init.io, path, &message.writer) catch |err| {
+        std.debug.print("{s}: {t}\n{s}\n", .{ path, err, message.written() });
+        return .{};
+    };
+    return loaded.config.lock;
 }
 
 /// src/default_config.zon
@@ -458,6 +475,7 @@ test {
     _ = @import("Icons.zig");
     _ = @import("Switcher.zig");
     _ = Idle;
+    _ = Lock;
     _ = @import("draw.zig");
     _ = cfg;
 }

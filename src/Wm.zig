@@ -147,6 +147,9 @@ fn handleEvent(_: *river.WindowManagerV1, event: river.WindowManagerV1.Event, w:
         .render_start => w.render(),
         .session_locked => {
             w.locked = true;
+            // In another mode, the keys that work while the session is locked would not.
+            w.mode = 0;
+            w.seat.stopRepeat();
             w.switcher.finish(false);
         },
         .session_unlocked => {

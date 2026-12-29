@@ -32,7 +32,7 @@ pub const Canvas = struct {
     cairo_surface: *c.cairo_surface_t,
     cr: *c.cairo_t,
 
-    fn create(shm: *wl.Shm, w: i32, h: i32) !Canvas {
+    pub fn create(shm: *wl.Shm, w: i32, h: i32) !Canvas {
         const stride = w * 4;
         const shared = try allocateShared(@intCast(stride * h));
         defer _ = std.c.close(shared.fd);
@@ -54,7 +54,7 @@ pub const Canvas = struct {
         };
     }
 
-    fn destroy(canvas: *Canvas) void {
+    pub fn destroy(canvas: *Canvas) void {
         c.cairo_destroy(canvas.cr);
         c.cairo_surface_destroy(canvas.cairo_surface);
         canvas.buffer.destroy();
@@ -184,7 +184,7 @@ pub fn shadowReach(sigma: i32) i32 {
     return @divTrunc(sigma * 5 + 1, 2);
 }
 
-fn roundPath(cr: *c.cairo_t, box: Rect, radius: f64, inset: f64) void {
+pub fn roundPath(cr: *c.cairo_t, box: Rect, radius: f64, inset: f64) void {
     const left = @as(f64, @floatFromInt(box.x)) + inset;
     const top = @as(f64, @floatFromInt(box.y)) + inset;
     const right = @as(f64, @floatFromInt(box.right())) - inset;

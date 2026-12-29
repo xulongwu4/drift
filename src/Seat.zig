@@ -206,6 +206,8 @@ fn handleBinding(_: *river.XkbBindingV1, event: river.XkbBindingV1.Event, bindin
     const seat = &wm.seat;
     switch (event) {
         .pressed => {
+            // River tells first that the session is locked, and then which keys were pressed before.
+            if (wm.locked and !binding.bind.locked) return;
             seat.enqueue(binding);
             if (binding.bind.repeat) {
                 seat.repeating = binding;
@@ -218,7 +220,7 @@ fn handleBinding(_: *river.XkbBindingV1, event: river.XkbBindingV1.Event, bindin
     }
 }
 
-fn stopRepeat(seat: *Seat) void {
+pub fn stopRepeat(seat: *Seat) void {
     if (seat.repeating == null) return;
     seat.repeating = null;
     seat.setTimer(0, 0);

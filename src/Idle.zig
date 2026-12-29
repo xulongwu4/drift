@@ -22,9 +22,9 @@ const main = @import("main.zig");
 
 const log = std.log.scoped(.idle);
 
-const logind = "org.freedesktop.login1";
-const logind_path = "/org/freedesktop/login1";
-const logind_manager = "org.freedesktop.login1.Manager";
+pub const logind = "org.freedesktop.login1";
+pub const logind_path = "/org/freedesktop/login1";
+pub const logind_manager = "org.freedesktop.login1.Manager";
 const screen_saver = "org.freedesktop.ScreenSaver";
 
 const first_retry_ms = 1000;
@@ -372,7 +372,7 @@ fn receiveLock(d: *Idle) void {
 }
 
 /// What the last line of the window manager says.
-fn isLocked(text: []const u8) ?bool {
+pub fn isLocked(text: []const u8) ?bool {
     const locked = std.mem.lastIndexOf(u8, text, "\"locked\"");
     const unlocked = std.mem.lastIndexOf(u8, text, "\"unlocked\"");
     if (locked == null and unlocked == null) return null;

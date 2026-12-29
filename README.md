@@ -14,7 +14,7 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 1. Install the build dependencies of River and zig-wm. On Solus:
 
        sudo eopkg install -c system.devel
-       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel wayland-devel libxkbcommon-devel pango-devel systemd-devel
+       sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel wayland-devel libxkbcommon-devel pango-devel systemd-devel pam-devel
 
 2. In a checkout of River 0.5.2, build River:
 
@@ -47,6 +47,7 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 | `zig-wm activate <id>` | Switch to a window from that list |
 | `zig-wm pick` | Choose a monitor or a window to share and print it, see below |
 | `zig-wm idle` | Lock the screen and turn the monitors off when idle, see below |
+| `zig-wm lock` | Lock the screen, see below. Returns when it is locked |
 
 `--config <path>` selects another file. `--no-autostart` skips the autostart commands.
 
@@ -97,10 +98,10 @@ not tell window managers about it.
 
 ### Idle and sleep
 
-`zig-wm idle` replaces programs like swayidle. It needs a lock screen, for example hyprlock or swaylock:
+`zig-wm idle` replaces programs like swayidle:
 
     .idle = .{
-        .lock = .{ .after = 300, .run = "hyprlock" },
+        .lock = .{ .after = 300 },
         .screens_off = .{ .after = 330 },
     },
     .autostart = .{
@@ -108,16 +109,42 @@ not tell window managers about it.
     },
 
 The times are seconds without input. The loop starts it again after an error. `.after_sleep` is a command for
-the time when the computer wakes up.
+the time when the computer wakes up. `.lock.run` is the command for the lock screen, `zig-wm lock` if it is not set.
 
 - The screen is locked before the computer sleeps. Sleep waits until River says that the screen is locked, but
   systemd-logind waits only for 5 seconds unless `InhibitDelayMaxSec` is changed.
   Until then, the command runs again every second.
-- The command for the lock screen can also run while the screen is locked already. hyprlock can deal with that.
+- The command for the lock screen can also run while the screen is locked already. `zig-wm lock` and hyprlock can
+  deal with that.
 - Videos and calls keep the screen on. Applications ask for it with the Wayland protocol idle-inhibit, with
   `org.freedesktop.ScreenSaver` on D-Bus, or with `systemd-inhibit`. Only one program can answer on D-Bus, so do
   not run another one like hypridle at the same time.
 - `loginctl lock-session` locks the screen.
+
+### Lock screen
+
+`zig-wm lock` locks the session with the Wayland protocol ext-session-lock and asks for your password. Until the
+password was right, River shows no window, and only keys with `.locked = true` work. If the lock screen crashes, the
+session stays locked and the lock screen starts again with a plain background.
+
+    .lock = .{ .image = "~/Pictures/wallpaper.jpg", .font = "Noto Sans" },
+    .binds = .{
+        .{ .key = "super+shift+Escape", .locked = true, .do = .{ .spawn = "zig-wm lock" } },
+    },
+
+- The image is a JPEG or PNG file and covers every monitor. JPEG needs libjpeg-turbo, which is loaded when it is
+  installed. Without an image, the screen has the colour `.background`.
+- The password is checked by PAM with the service `zig-wm` if you add a file `/etc/pam.d/zig-wm`, and otherwise
+  with the service `su`, which exists on nearly every system. Without both, the screen is not locked. Add the file if
+  `su` lets you in without a password on your system, because then any password would unlock the screen.
+- Escape, Ctrl+U and Ctrl+Backspace clear the password. Dead keys and input methods do not work.
+- If the screen is locked but nothing asks for the password, press the key for the lock screen again. It works only
+  with `.locked = true`. If that does not help, log in on a text console, for example with Ctrl+Alt+F3, and end
+  River: `pkill -x river`. This closes all windows.
+- If you lock the screen while you drag something, River 0.5.2 sends your keys to the window you dragged from. The
+  lock screen gets them about half a second after the drag has ended, so check that the password field shows what you
+  type.
+- The lock keeps people out, not programs that already run under your name.
 
 ### Screen sharing
 
@@ -155,4 +182,4 @@ arrow keys and Return, or click. Escape cancels.
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). The files in `protocol/` have their own licenses, which are in their
-headers.
+headers. `src/waylock/` is from [waylock](https://codeberg.org/ifreund/waylock) and has its ISC license.

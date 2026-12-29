@@ -12,6 +12,7 @@ pub fn build(b: *std.Build) void {
     scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
     scanner.addSystemProtocol("staging/ext-idle-notify/ext-idle-notify-v1.xml");
+    scanner.addSystemProtocol("staging/ext-session-lock/ext-session-lock-v1.xml");
     scanner.addSystemProtocol("staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml");
     scanner.addSystemProtocol("staging/ext-image-capture-source/ext-image-capture-source-v1.xml");
     scanner.addSystemProtocol("staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml");
@@ -25,6 +26,7 @@ pub fn build(b: *std.Build) void {
     scanner.addCustomProtocol(b.path("protocol/zigwm-attention-v1.xml"));
 
     scanner.generate("wl_compositor", 4);
+    scanner.generate("wl_subcompositor", 1);
     scanner.generate("wl_shm", 1);
     scanner.generate("wl_output", 4);
     scanner.generate("wl_seat", 5);
@@ -32,6 +34,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("wp_single_pixel_buffer_manager_v1", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 1);
     scanner.generate("ext_idle_notifier_v1", 1);
+    scanner.generate("ext_session_lock_manager_v1", 1);
     scanner.generate("ext_foreign_toplevel_list_v1", 1);
     scanner.generate("ext_foreign_toplevel_image_capture_source_manager_v1", 1);
     scanner.generate("ext_output_image_capture_source_manager_v1", 1);
@@ -69,6 +72,7 @@ pub fn build(b: *std.Build) void {
     root.linkSystemLibrary("xkbcommon", .{});
     root.linkSystemLibrary("pangocairo", .{});
     root.linkSystemLibrary("libsystemd", .{});
+    root.linkSystemLibrary("pam", .{});
 
     const exe = b.addExecutable(.{ .name = "zig-wm", .root_module = root });
     b.installArtifact(exe);
