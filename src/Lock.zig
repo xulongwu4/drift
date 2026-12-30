@@ -63,6 +63,10 @@ slept: i64,
 /// When the password was right. See unlockAt().
 passed: ?i64 = null,
 last_key: i64 = 0,
+/// The cursor blinks for some time after this. See cursorAt().
+blink_from: i64,
+/// Whether the cursor is visible.
+cursor: bool = true,
 /// Since when the compositor sends the keys to somebody else.
 deaf_since: ?i64 = null,
 deaf_tries: u32 = 0,
@@ -231,6 +235,7 @@ fn lock(init: std.process.Init, config_path: ?[]const u8, service: [:0]const u8,
         .clock = try startClock(),
         .slept = sleepTime(),
         .user = user,
+        .blink_from = now(),
     };
     const registry = try display.getRegistry();
     registry.setListener(*Lock, handleRegistry, &l);
@@ -278,6 +283,10 @@ fn lock(init: std.process.Init, config_path: ?[]const u8, service: [:0]const u8,
             try setClock(l.clock);
             for (l.outputs.items) |output| output.drawBar();
         }
+        if (l.cursor != cursorAt(now() - l.blink_from).visible) {
+            l.cursor = !l.cursor;
+            l.drawBoxes();
+        }
         if (l.passed != null and now() >= l.unlockAt()) try l.unlock();
         try l.watchFocus();
     }
@@ -303,6 +312,9 @@ fn waitTime(l: *Lock) i32 {
     if (l.checking) until = @min(until, l.check_until);
     if (l.passed != null) until = @min(until, l.unlockAt());
     if (l.deaf_since) |since| until = @min(until, since + l.deafTime());
+    const cursor = cursorAt(now() - l.blink_from);
+    if (cursor.visible != l.cursor) return 0;
+    if (cursor.until) |time| until = @min(until, l.blink_from + time);
     return if (until == std.math.maxInt(i64)) -1 else @intCast(std.math.clamp(until - now(), 0, 60_000));
 }
 
@@ -392,6 +404,7 @@ fn receiveAnswer(l: *Lock) !void {
         return;
     }
     l.failed = true;
+    l.restartCursor();
     if (l.again) try l.submit();
     l.drawBoxes();
 }
@@ -493,6 +506,30 @@ fn submit(l: *Lock) !void {
     try writer.interface.writeAll(l.password.buffer);
     l.checking = true;
     l.check_until = now() + 60_000;
+}
+
+/// The caller has to draw the boxes.
+fn restartCursor(l: *Lock) void {
+    l.blink_from = now();
+    l.cursor = true;
+}
+
+const Cursor = struct {
+    visible: bool,
+    /// When this changes, or null if it stays.
+    until: ?i64,
+};
+
+/// The same times as in GTK, in milliseconds since the last key. After 9 times the cursor stays,
+/// so that a locked screen does not draw the whole night.
+fn cursorAt(time: i64) Cursor {
+    const cycle = 1200;
+    const hidden = 400;
+    if (time < cycle) return .{ .visible = true, .until = cycle };
+    if (time >= 9 * cycle + hidden) return .{ .visible = true, .until = null };
+    const start = time - @mod(time, cycle);
+    if (time < start + hidden) return .{ .visible = false, .until = start + hidden };
+    return .{ .visible = true, .until = start + cycle };
 }
 
 fn drawBoxes(l: *Lock) void {
@@ -638,6 +675,7 @@ const Seat = struct {
         const state = seat.xkb_state orelse return;
         if (l.done) return;
         l.last_key = now();
+        l.restartCursor();
         const len = l.password.buffer.len;
         const ctrl = state.modNameIsActive(xkb.names.mod.ctrl, @fromBackingInt(xkb.State.Component.mods_effective)) == 1;
         switch (state.keyGetOneSym(key)) {
@@ -902,6 +940,7 @@ const Output = struct {
             c.cairo_arc(cr, x + 3, @floatFromInt(field.centerY()), 3, 0, 2 * std.math.pi);
             c.cairo_fill(cr);
         }
+        if (!l.cursor) return;
         // The cursor, directly before the hint or after the last dot.
         draw.setColor(cr, 0x8caaee);
         c.cairo_rectangle(cr, field.x + 7 + if (dots > 0) dot_step * dots + 2 else 0, field.y + 5, 2, 26);
@@ -945,6 +984,14 @@ fn needImage(l: *Lock) void {
 fn freeImage(l: *Lock) void {
     if (l.image) |image| c.cairo_surface_destroy(image);
     l.image = null;
+}
+
+test cursorAt {
+    try std.testing.expectEqual(Cursor{ .visible = true, .until = 1200 }, cursorAt(0));
+    try std.testing.expectEqual(Cursor{ .visible = false, .until = 1600 }, cursorAt(1200));
+    try std.testing.expectEqual(Cursor{ .visible = true, .until = 2400 }, cursorAt(1600));
+    try std.testing.expectEqual(Cursor{ .visible = false, .until = 11200 }, cursorAt(11199));
+    try std.testing.expectEqual(Cursor{ .visible = true, .until = null }, cursorAt(11200));
 }
 
 test shortLayout {
