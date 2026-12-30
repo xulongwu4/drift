@@ -26,7 +26,7 @@ pub fn load(init: std.process.Init, path: []const u8, damaged: Damaged) !*c.cair
     return image;
 }
 
-/// libjpeg-turbo is loaded when it is needed, so that zig-wm also runs without it.
+/// libjpeg-turbo is loaded when it is needed, so that drift also runs without it.
 fn loadJpeg(file: []const u8, damaged: Damaged) !*c.cairo_surface_t {
     var library = std.DynLib.open("libturbojpeg.so.0") catch return error.LibjpegTurboMissing;
     defer library.close();

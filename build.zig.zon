@@ -1,5 +1,5 @@
 .{
-    .name = .zig_wm,
+    .name = .drift,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
@@ -12,6 +12,6 @@
             .hash = "xkbcommon-0.5.0-VDqIe8y3AgDU-cGL02xZplwABH3WbpTimrrgbgTgD_3g",
         },
     },
-    .fingerprint = 0x1d35cedbecf81b1e,
-    .paths = .{ "build.zig", "build.zig.zon", "src", "protocol", "zig-wm.desktop", "README.md", "LICENSE" },
+    .fingerprint = 0x486fc72cecf81b1e,
+    .paths = .{ "build.zig", "build.zig.zon", "src", "protocol", "drift.desktop", "README.md", "LICENSE" },
 }

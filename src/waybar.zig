@@ -12,7 +12,7 @@ const workspace_count = 10;
 
 const gpa = std.heap.c_allocator;
 
-/// How long to wait before connecting again after zig-wm has stopped.
+/// How long to wait before connecting again after drift has stopped.
 const retry_ms = 500;
 
 box: *c.GtkWidget,
@@ -76,13 +76,13 @@ fn clicked(button: *c.GtkWidget, bar: *Bar) callconv(.c) void {
     send(fd, std.fmt.bufPrint(&buf, "workspace {d} {s}\n", .{ number, bar.outputName() }) catch return) catch {};
 }
 
-// Connection to zig-wm
+// Connection to drift
 
 fn open() !i32 {
     const dir = std.c.getenv("XDG_RUNTIME_DIR") orelse return error.NoRuntimeDir;
     const display = std.c.getenv("WAYLAND_DISPLAY") orelse return error.NoWaylandDisplay;
     var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    _ = try std.fmt.bufPrintSentinel(&addr.path, "{s}/zig-wm-{s}.sock", .{ dir, std.fs.path.basename(std.mem.span(display)) }, 0);
+    _ = try std.fmt.bufPrintSentinel(&addr.path, "{s}/drift-{s}.sock", .{ dir, std.fs.path.basename(std.mem.span(display)) }, 0);
     const rc = linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
     if (linux.errno(rc) != .SUCCESS) return error.SocketFailed;
     const fd: i32 = @intCast(rc);

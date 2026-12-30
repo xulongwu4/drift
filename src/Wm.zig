@@ -10,7 +10,7 @@ const wayland = @import("wayland");
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const river = wayland.client.river;
-const zigwm = wayland.client.zigwm;
+const drift = wayland.client.drift;
 
 const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
@@ -604,7 +604,7 @@ pub fn refocus(w: *Wm) void {
 
 /// Activate a window that asks for it if it is on an open workspace. Otherwise only remember it, so that
 /// applications cannot switch workspaces.
-pub fn handleAttention(_: *zigwm.AttentionV1, event: zigwm.AttentionV1.Event, w: *Wm) void {
+pub fn handleAttention(_: *drift.AttentionV1, event: drift.AttentionV1.Event, w: *Wm) void {
     const identifier = std.mem.span(event.requested.identifier);
     for (w.windows.items) |window| {
         if (!std.mem.eql(u8, window.identifier orelse continue, identifier)) continue;

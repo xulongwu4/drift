@@ -27,7 +27,7 @@ pub fn build(b: *std.Build) void {
     scanner.addCustomProtocol(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/wlr-output-management-unstable-v1.xml"));
     scanner.addCustomProtocol(b.path("protocol/wlr-output-power-management-unstable-v1.xml"));
-    scanner.addCustomProtocol(b.path("protocol/zigwm-attention-v1.xml"));
+    scanner.addCustomProtocol(b.path("protocol/drift-attention-v1.xml"));
 
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_subcompositor", 1);
@@ -53,7 +53,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("zwlr_layer_shell_v1", 1);
     scanner.generate("zwlr_output_manager_v1", 4);
     scanner.generate("zwlr_output_power_manager_v1", 1);
-    scanner.generate("zigwm_attention_v1", 1);
+    scanner.generate("drift_attention_v1", 1);
 
     const c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),
@@ -81,7 +81,7 @@ pub fn build(b: *std.Build) void {
     root.linkSystemLibrary("libsystemd", .{});
     root.linkSystemLibrary("pam", .{});
 
-    const exe = b.addExecutable(.{ .name = "zig-wm", .root_module = root });
+    const exe = b.addExecutable(.{ .name = "drift", .root_module = root });
     b.installArtifact(exe);
 
     const tests = b.addTest(.{ .root_module = root });
@@ -102,7 +102,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "c", .module = gtk.createModule() }},
     });
     plugin_root.linkSystemLibrary("gtk+-3.0", .{});
-    const plugin = b.addLibrary(.{ .name = "zig-wm-waybar", .linkage = .dynamic, .root_module = plugin_root });
+    const plugin = b.addLibrary(.{ .name = "drift-waybar", .linkage = .dynamic, .root_module = plugin_root });
     b.step("waybar", "Build the plugin for waybar").dependOn(&b.addInstallArtifact(plugin, .{}).step);
     const plugin_tests = b.addTest(.{ .root_module = plugin_root });
     b.step("test-waybar", "Run unit tests of the plugin for waybar").dependOn(&b.addRunArtifact(plugin_tests).step);

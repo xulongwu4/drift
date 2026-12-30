@@ -1,4 +1,4 @@
-//! From waylock 1.7.0, see LICENSE in this directory. Changed for zig-wm: the PAM service is
+//! From waylock 1.7.0, see LICENSE in this directory. Changed for drift: the PAM service is
 //! a parameter, find_service() is new, the child says when PAM is ready and ends together with
 //! its parent, other programs do not inherit the pipes, and PAM starts again when a module has
 //! counted too many wrong passwords.
@@ -30,7 +30,7 @@ pub const Connection = struct {
     }
 };
 
-/// The PAM service for zig-wm if the system has one. The one of su exists nearly everywhere and
+/// The PAM service for drift if the system has one. The one of su exists nearly everywhere and
 /// asks for the password of the user. Without a file, PAM would refuse every password.
 pub fn find_service(io: Io) ?[:0]const u8 {
     const dirs = [_][]const u8{
@@ -40,7 +40,7 @@ pub fn find_service(io: Io) ?[:0]const u8 {
         "/usr/share/defaults/etc/pam.d",
     };
     // su lets root in with any password.
-    const names: []const [:0]const u8 = if (std.c.getuid() == 0) &.{"zig-wm"} else &.{ "zig-wm", "su" };
+    const names: []const [:0]const u8 = if (std.c.getuid() == 0) &.{"drift"} else &.{ "drift", "su" };
     for (names) |name| for (dirs) |dir| {
         var buf: [64]u8 = undefined;
         const path = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, name }) catch unreachable;

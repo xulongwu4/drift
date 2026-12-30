@@ -7,7 +7,7 @@ const wp = wayland.client.wp;
 const river = wayland.client.river;
 const zwlr = wayland.client.zwlr;
 const ext = wayland.client.ext;
-const zigwm = wayland.client.zigwm;
+const drift = wayland.client.drift;
 
 const Background = @import("Background.zig");
 const ButtonLayout = @import("ButtonLayout.zig");
@@ -24,20 +24,20 @@ pub var wm: Wm = undefined;
 pub const std_options: std.Options = .{ .log_level = .info };
 
 const usage =
-    \\usage: zig-wm [options]                  run the window manager (River must be running)
-    \\       zig-wm [options] session          start River with this window manager
-    \\       zig-wm [options] check            check the configuration
-    \\       zig-wm msg <action>               run an action, for example: zig-wm msg .show_desktop
-    \\       zig-wm watch <topic> [output]     print workspaces, title, mode or lock for waybar
-    \\       zig-wm windows                    list the windows as JSON
-    \\       zig-wm activate <id>              switch to a window from that list
-    \\       zig-wm pick                       choose a monitor or window to share, for a portal
-    \\       zig-wm idle                       lock and turn monitors off when idle, lock before sleep
-    \\       zig-wm lock                       lock the screen, returns when it is locked
-    \\       zig-wm wallpaper                  show the wallpapers of the monitors
+    \\usage: drift [options]                  run the window manager (River must be running)
+    \\       drift [options] session          start River with this window manager
+    \\       drift [options] check            check the configuration
+    \\       drift msg <action>               run an action, for example: drift msg .show_desktop
+    \\       drift watch <topic> [output]     print workspaces, title, mode or lock for waybar
+    \\       drift windows                    list the windows as JSON
+    \\       drift activate <id>              switch to a window from that list
+    \\       drift pick                       choose a monitor or window to share, for a portal
+    \\       drift idle                       lock and turn monitors off when idle, lock before sleep
+    \\       drift lock                       lock the screen, returns when it is locked
+    \\       drift wallpaper                  show the wallpapers of the monitors
     \\
     \\options:
-    \\  --config <path>   default: $XDG_CONFIG_HOME/zig-wm/config.zon
+    \\  --config <path>   default: $XDG_CONFIG_HOME/drift/config.zon
     \\  --no-autostart    do not run the autostart commands
     \\
 ;
@@ -75,8 +75,8 @@ pub fn main(init: std.process.Init) !void {
     const lock = std.mem.eql(u8, command, "lock");
     const wallpaper = std.mem.eql(u8, command, "wallpaper");
     // They are started in the session, and read the same file as the window manager.
-    if ((idle or lock or wallpaper) and config_path == null) config_path = init.environ_map.get("ZIG_WM_CONFIG");
-    const path = config_path orelse try userPath(init, arena, "zig-wm/config.zon") orelse fail("HOME is not set\n", .{});
+    if ((idle or lock or wallpaper) and config_path == null) config_path = init.environ_map.get("DRIFT_CONFIG");
+    const path = config_path orelse try userPath(init, arena, "drift/config.zon") orelse fail("HOME is not set\n", .{});
     if (lock) {
         Lock.run(init, path) catch |err| fail("the screen is not locked: {t}\n", .{err});
         std.process.exit(0);
@@ -156,16 +156,16 @@ fn session(init: std.process.Init, arena: std.mem.Allocator, path: []const u8, c
     if (!env.contains("XDG_CURRENT_DESKTOP")) try env.put("XDG_CURRENT_DESKTOP", "river:wlroots");
     for (config.env) |e| try env.put(e.name, e.value);
     const exe = try std.process.executablePathAlloc(init.io, arena);
-    // River and zig-wm are found next to this program, display managers often have a short PATH.
+    // River and drift are found next to this program, display managers often have a short PATH.
     const dir = std.fs.path.dirname(exe).?;
     try env.put("PATH", try std.fmt.allocPrint(arena, "{s}:{s}", .{ dir, env.get("PATH") orelse "/usr/bin:/bin" }));
-    try env.put("ZIG_WM", exe);
-    try env.put("ZIG_WM_CONFIG", path);
-    try env.put("ZIG_WM_OPTIONS", if (autostart) "" else "--no-autostart");
+    try env.put("DRIFT", exe);
+    try env.put("DRIFT_CONFIG", path);
+    try env.put("DRIFT_OPTIONS", if (autostart) "" else "--no-autostart");
     // If the window manager crashes, River keeps all windows and it is started again.
     const script =
-        \\"$ZIG_WM" --config "$ZIG_WM_CONFIG" $ZIG_WM_OPTIONS
-        \\while [ $? -ne 0 ]; do sleep 1; "$ZIG_WM" --config "$ZIG_WM_CONFIG" --no-autostart; done
+        \\"$DRIFT" --config "$DRIFT_CONFIG" $DRIFT_OPTIONS
+        \\while [ $? -ne 0 ]; do sleep 1; "$DRIFT" --config "$DRIFT_CONFIG" --no-autostart; done
     ;
     // env looks for River in the new PATH, replace() would use the old one.
     const err = std.process.replace(init.io, .{ .argv = &.{ "/usr/bin/env", "river", "-c", script }, .environ_map = env });
@@ -197,7 +197,7 @@ fn talk(init: std.process.Init, arena: std.mem.Allocator, words: []const [:0]con
 
 /// Send a line to the running window manager. Returns the socket for the answer.
 fn send(init: std.process.Init, line: []const u8) !i32 {
-    const fd = Ipc.connect(init.environ_map, 0) catch fail("zig-wm is not running\n", .{});
+    const fd = Ipc.connect(init.environ_map, 0) catch fail("drift is not running\n", .{});
     _ = linux.sendto(fd, line.ptr, line.len, linux.MSG.NOSIGNAL, null, 0);
     return fd;
 }
@@ -259,7 +259,7 @@ const Globals = struct {
     window_sources: ?*ext.ForeignToplevelImageCaptureSourceManagerV1 = null,
     output_sources: ?*ext.OutputImageCaptureSourceManagerV1 = null,
     copier: ?*ext.ImageCopyCaptureManagerV1 = null,
-    attention: ?*zigwm.AttentionV1 = null,
+    attention: ?*drift.AttentionV1 = null,
 };
 
 fn handleRegistry(registry: *wl.Registry, event: wl.Registry.Event, globals: *Globals) void {
@@ -287,16 +287,16 @@ pub fn reapChildren() void {
 
 fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: bool, config_error: ?[]const u8) !void {
     reapChildren();
-    // For `zig-wm idle`, which is started in the session.
-    try init.environ_map.put("ZIG_WM_CONFIG", path);
+    // For `drift idle`, which is started in the session.
+    try init.environ_map.put("DRIFT_CONFIG", path);
 
-    const display = wl.Display.connect(null) catch fail("no Wayland compositor is running, use: zig-wm session\n", .{});
+    const display = wl.Display.connect(null) catch fail("no Wayland compositor is running, use: drift session\n", .{});
     const registry = try display.getRegistry();
     var globals: Globals = .{};
     registry.setListener(*Globals, handleRegistry, &globals);
     if (display.roundtrip() != .SUCCESS) return error.RoundtripFailed;
 
-    const river_wm = globals.wm orelse fail("the compositor is not River 0.4 or newer, use: zig-wm session\n", .{});
+    const river_wm = globals.wm orelse fail("the compositor is not River 0.4 or newer, use: drift session\n", .{});
     wm = .{
         .gpa = init.gpa,
         .io = init.io,
@@ -329,7 +329,7 @@ fn run(init: std.process.Init, path: []const u8, loaded: cfg.Loaded, autostart: 
     try Stage.initTimer();
     try Wallpaper.initTimer();
     try wm.nudge.init();
-    wm.ipc.listen() catch |err| std.log.err("no socket for zig-wm msg: {t}", .{err});
+    wm.ipc.listen() catch |err| std.log.err("no socket for drift msg: {t}", .{err});
     wm.applyConfig();
     const watcher = watchConfig(init, path) catch |err| blk: {
         std.log.err("changes of the configuration are not noticed: {t}", .{err});
@@ -493,7 +493,7 @@ fn reload() void {
 }
 
 fn notifyConfigError(comptime before: []const u8, text: []const u8) void {
-    const script = before ++ "; exec notify-send -u critical 'zig-wm: configuration not loaded' \"$0\"";
+    const script = before ++ "; exec notify-send -u critical 'drift: configuration not loaded' \"$0\"";
     wm.spawnArgv(&.{ "/bin/sh", "-c", script, text });
 }
 

@@ -1,4 +1,4 @@
-//! `zig-wm lock`: locks the session with ext-session-lock-v1 and asks for the password.
+//! `drift lock`: locks the session with ext-session-lock-v1 and asks for the password.
 //!
 //! River keeps the session locked until this program says that the password was right, also
 //! after a crash. These processes work together:
@@ -109,7 +109,7 @@ const Start = struct {
 /// Returns only in the process which was started, once the screen is locked.
 pub fn run(init: std.process.Init, config_path: []const u8) !void {
     const service = auth.find_service(init.io) orelse {
-        log.err("there is no PAM service zig-wm or su, so no password could unlock the screen", .{});
+        log.err("there is no PAM service drift or su, so no password could unlock the screen", .{});
         return error.NotLocked;
     };
     // Without them, a message could end up in a pipe or in the connection to the compositor.
@@ -421,7 +421,7 @@ fn unlockAt(l: *Lock) i64 {
 
 fn unlock(l: *Lock) !void {
     try l.checkSleep();
-    // `zig-wm idle` lets the computer sleep because the screen is locked.
+    // `drift idle` lets the computer sleep because the screen is locked.
     if (goesToSleep()) return error.Slept;
     // The question takes some time.
     try l.checkSleep();

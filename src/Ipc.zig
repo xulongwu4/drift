@@ -47,7 +47,7 @@ clients: std.ArrayList(*Client) = .empty,
 pub fn socketPath(buf: []u8, env: *const std.process.Environ.Map) ![:0]const u8 {
     const dir = env.get("XDG_RUNTIME_DIR") orelse return error.NoRuntimeDir;
     const display = env.get("WAYLAND_DISPLAY") orelse return error.NoWaylandDisplay;
-    return std.fmt.bufPrintSentinel(buf, "{s}/zig-wm-{s}.sock", .{ dir, std.fs.path.basename(display) }, 0);
+    return std.fmt.bufPrintSentinel(buf, "{s}/drift-{s}.sock", .{ dir, std.fs.path.basename(display) }, 0);
 }
 
 pub fn address(path: []const u8) !linux.sockaddr.un {
@@ -131,7 +131,7 @@ fn handleLine(client: *Client, line: []const u8) void {
         };
         client.output = words.next() orelse "";
         if (client.topic == .lock) {
-            // `zig-wm idle` relies on the first answer before sleep. River tells the state in each manage
+            // `drift idle` relies on the first answer before sleep. River tells the state in each manage
             // sequence, but one which is on its way can be too old. Wait for one that starts after this.
             client.sync = wm.display.sync() catch null;
             if (client.sync) |sync| sync.setListener(*Ipc, handleSync, &wm.ipc) else client.closed = true;

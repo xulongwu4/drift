@@ -1,4 +1,4 @@
-//! `zig-wm idle`: locks the screen and turns the monitors off while the user is away,
+//! `drift idle`: locks the screen and turns the monitors off while the user is away,
 //! and locks before the computer sleeps.
 //!
 //! It is a process of its own, so that a crash does not take the window manager down.
@@ -417,7 +417,7 @@ fn delaySleep(d: *Idle) void {
     var reply: ?*c.sd_bus_message = null;
     defer _ = c.sd_bus_message_unref(reply);
     var fd: c_int = -1;
-    if (c.sd_bus_call_method(d.system, logind, logind_path, logind_manager, "Inhibit", null, &reply, "ssss", "sleep", "zig-wm", "Lock the screen first", "delay") >= 0 and
+    if (c.sd_bus_call_method(d.system, logind, logind_path, logind_manager, "Inhibit", null, &reply, "ssss", "sleep", "drift", "Lock the screen first", "delay") >= 0 and
         c.sd_bus_message_read(reply, "h", &fd) >= 0)
     {
         // The message closes its own descriptor.

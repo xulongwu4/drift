@@ -1,5 +1,5 @@
-// The configuration which is built into zig-wm. It is used if there is no
-// ~/.config/zig-wm/config.zon, or if that file has a mistake when the session starts.
+// The configuration which is built into drift. It is used if there is no
+// ~/.config/drift/config.zon, or if that file has a mistake when the session starts.
 // src/config.zig describes all options.
 .{
     .gaps = 5,

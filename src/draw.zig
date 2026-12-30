@@ -18,7 +18,7 @@ pub const Shared = struct {
 
 /// Memory for buffers, filled with zeros.
 pub fn allocateShared(size: usize) !Shared {
-    const fd = try std.posix.memfd_create("zig-wm", std.os.linux.MFD.CLOEXEC);
+    const fd = try std.posix.memfd_create("drift", std.os.linux.MFD.CLOEXEC);
     errdefer _ = std.c.close(fd);
     if (std.c.ftruncate(fd, @intCast(size)) != 0) return error.OutOfMemory;
     return .{ .fd = fd, .memory = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0) };

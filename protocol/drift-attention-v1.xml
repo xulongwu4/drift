@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<protocol name="zigwm_attention_v1">
+<protocol name="drift_attention_v1">
   <copyright>
     SPDX-FileCopyrightText: © 2026 Longwu Ou
     SPDX-License-Identifier: MIT
@@ -23,7 +23,7 @@
     IN THE SOFTWARE.
   </copyright>
 
-  <interface name="zigwm_attention_v1" version="1">
+  <interface name="drift_attention_v1" version="1">
     <description summary="tells which windows ask for attention">
       River 0.5 does not tell the window manager that an application has asked
       with xdg-activation-v1 to activate one of its windows. A compositor which
@@ -31,7 +31,7 @@
     </description>
 
     <request name="destroy" type="destructor">
-      <description summary="destroy the zigwm_attention_v1 object"/>
+      <description summary="destroy the drift_attention_v1 object"/>
     </request>
 
     <event name="requested">

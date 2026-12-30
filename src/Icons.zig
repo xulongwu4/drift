@@ -266,7 +266,7 @@ fn load(icons: *Icons, path: [:0]const u8) ?*c.cairo_surface_t {
     return null;
 }
 
-/// librsvg is loaded when it is needed, so that zig-wm also runs without it.
+/// librsvg is loaded when it is needed, so that drift also runs without it.
 fn loadSvg(icons: *Icons, path: [:0]const u8) !*c.cairo_surface_t {
     if (icons.librsvg == null) icons.librsvg = std.DynLib.open("librsvg-2.so.2") catch return error.LibrsvgMissing;
     const library = &icons.librsvg.?;

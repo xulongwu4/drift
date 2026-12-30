@@ -1,4 +1,4 @@
-//! `zig-wm wallpaper`: shows the images of the configuration behind the windows.
+//! `drift wallpaper`: shows the images of the configuration behind the windows.
 //!
 //! It is a process of its own, so that the wallpaper stays while the window manager starts
 //! again, and so that the window manager does not have to wait for large images.

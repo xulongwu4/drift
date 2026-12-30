@@ -143,20 +143,20 @@ pub const Config = struct {
             flipped_180,
             flipped_270,
         } = null,
-        /// A JPEG or PNG file which "zig-wm wallpaper" shows on this output.
+        /// A JPEG or PNG file which "drift wallpaper" shows on this output.
         wallpaper: ?[]const u8 = null,
     };
 
     pub const Env = struct { name: []const u8, value: []const u8 };
 
-    /// For the program `zig-wm idle`, which has to be started in `.autostart`.
+    /// For the program `drift idle`, which has to be started in `.autostart`.
     pub const Idle = struct {
         /// Also runs before the computer sleeps, which waits until the screen is locked.
         lock: ?struct {
             /// Seconds without input.
             after: u32,
             /// Shell command which starts the lock screen.
-            run: []const u8 = "zig-wm lock",
+            run: []const u8 = "drift lock",
         } = null,
         screens_off: ?struct {
             /// Seconds without input.
@@ -168,7 +168,7 @@ pub const Config = struct {
         after_sleep: ?[]const u8 = null,
     };
 
-    /// The lock screen, `zig-wm lock`.
+    /// The lock screen, `drift lock`.
     pub const Lock = struct {
         /// A JPEG or PNG file which covers every output. An absolute path, or one that starts with ~/.
         image: ?[]const u8 = null,

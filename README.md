@@ -1,8 +1,8 @@
-# zig-wm
+# drift
 
 A floating, keyboard driven window manager for Wayland, written in Zig. It runs on
 [River](https://codeberg.org/river/river) 0.5, which does the rendering, input and Xwayland.
-One file, `~/.config/zig-wm/config.zon`, describes the session: keys, rules, monitors, input devices,
+One file, `~/.config/drift/config.zon`, describes the session: keys, rules, monitors, input devices,
 environment and autostart.
 
 ![Three floating windows and the window switcher with their pictures](screenshot.png)
@@ -11,7 +11,7 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 
 ## Install
 
-1. Install the build dependencies of River and zig-wm. On Solus:
+1. Install the build dependencies of River and drift. On Solus:
 
        sudo eopkg install -c system.devel
        sudo eopkg install wlroots-devel libevdev-devel libinput-devel libdrm-devel xcb-util-renderutil-devel xcb-util-wm-devel xcb-util-errors-devel libdisplay-info-devel libliftoff-devel seatd-devel mesalib-devel wayland-devel libxkbcommon-devel pango-devel systemd-devel pam-devel
@@ -20,35 +20,35 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 
        zig build -Dxwayland -Doptimize=ReleaseSafe --prefix ~/.local
 
-3. In this repository, build zig-wm (Zig 0.17.1):
+3. In this repository, build drift (Zig 0.17.1):
 
        zig build -Doptimize=ReleaseSafe --prefix ~/.local
 
 4. Start your configuration from the default one:
 
-       mkdir -p ~/.config/zig-wm
-       cp src/default_config.zon ~/.config/zig-wm/config.zon
+       mkdir -p ~/.config/drift
+       cp src/default_config.zon ~/.config/drift/config.zon
 
 5. Add the session to the login screen:
 
-       sed "s#@HOME@#$HOME#" zig-wm.desktop | sudo tee /usr/share/wayland-sessions/zig-wm.desktop
+       sed "s#@HOME@#$HOME#" drift.desktop | sudo tee /usr/share/wayland-sessions/drift.desktop
 
-`river` must be in the same directory as `zig-wm` or in `PATH`.
+`river` must be in the same directory as `drift` or in `PATH`.
 
 ## Use
 
 | Command | Effect |
 | --- | --- |
-| `zig-wm session` | Start River with zig-wm |
-| `zig-wm check` | Check the configuration |
-| `zig-wm msg <action>` | Run an action, for example `zig-wm msg '.{ .workspace = 2 }'` |
-| `zig-wm watch <workspaces\|title\|mode\|lock>` | Print JSON lines for waybar |
-| `zig-wm windows` | List the windows as JSON, the most recently used one first |
-| `zig-wm activate <id>` | Switch to a window from that list |
-| `zig-wm pick` | Choose a monitor or a window to share and print it, see below |
-| `zig-wm idle` | Lock the screen and turn the monitors off when idle, see below |
-| `zig-wm lock` | Lock the screen, see below. Returns when it is locked |
-| `zig-wm wallpaper` | Show the wallpapers of the monitors, see below |
+| `drift session` | Start River with drift |
+| `drift check` | Check the configuration |
+| `drift msg <action>` | Run an action, for example `drift msg '.{ .workspace = 2 }'` |
+| `drift watch <workspaces\|title\|mode\|lock>` | Print JSON lines for waybar |
+| `drift windows` | List the windows as JSON, the most recently used one first |
+| `drift activate <id>` | Switch to a window from that list |
+| `drift pick` | Choose a monitor or a window to share and print it, see below |
+| `drift idle` | Lock the screen and turn the monitors off when idle, see below |
+| `drift lock` | Lock the screen, see below. Returns when it is locked |
+| `drift wallpaper` | Show the wallpapers of the monitors, see below |
 
 `--config <path>` selects another file. `--no-autostart` skips the autostart commands.
 
@@ -75,29 +75,29 @@ set. SVG icons need librsvg, which is loaded when it is installed.
 
 ### Waybar
 
-`zig-wm watch` is for custom modules with `"return-type": "json"`. Workspaces which can be clicked need the
+`drift watch` is for custom modules with `"return-type": "json"`. Workspaces which can be clicked need the
 plugin, which is built with the headers of GTK 3 (`libgtk-3-devel` on Solus):
 
     zig build waybar -Doptimize=ReleaseSafe
-    install -D zig-out/lib/libzig-wm-waybar.so ~/.local/lib/zig-wm/libzig-wm-waybar.so
+    install -D zig-out/lib/libdrift-waybar.so ~/.local/lib/drift/libdrift-waybar.so
 
 Then add this module. Waybar does not expand `~` in the path:
 
     "cffi/workspaces": {
-      "module_path": "/home/you/.local/lib/zig-wm/libzig-wm-waybar.so",
-      "on-scroll-up": "zig-wm msg .workspace_prev",
-      "on-scroll-down": "zig-wm msg .workspace_next"
+      "module_path": "/home/you/.local/lib/drift/libdrift-waybar.so",
+      "on-scroll-up": "drift msg .workspace_prev",
+      "on-scroll-down": "drift msg .workspace_next"
     }
 
 In the CSS, the buttons are `#workspaces button`, and those of visible workspaces have the class `active`.
 
 A window that asks for attention, for example because a link was opened in it, gets the focus if its
 workspace is open. Otherwise that workspace has the class `urgent` until the window is visible. In the text of
-`zig-wm watch`, it is underlined.
-This needs a River that offers the protocol in `protocol/zigwm-attention-v1.xml`, because River 0.5.2 does
+`drift watch`, it is underlined.
+This needs a River that offers the protocol in `protocol/drift-attention-v1.xml`, because River 0.5.2 does
 not tell window managers about it.
 
-If the focused window is pinned, `zig-wm watch title` has `workspace` or `everywhere` as `alt`, which
+If the focused window is pinned, `drift watch title` has `workspace` or `everywhere` as `alt`, which
 `format-icons` can turn into an icon.
 
 ### Animations
@@ -117,24 +117,24 @@ They are off by default. Turn on those which you like:
 
 ### Idle and sleep
 
-`zig-wm idle` replaces programs like swayidle:
+`drift idle` replaces programs like swayidle:
 
     .idle = .{
         .lock = .{ .after = 300 },
         .screens_off = .{ .after = 330, .after_lock = 30 },
     },
     .autostart = .{
-        "until zig-wm idle; do sleep 1; done",
+        "until drift idle; do sleep 1; done",
     },
 
 The times are seconds without input. The loop starts it again after an error. `.after_sleep` is a command for
-the time when the computer wakes up. `.lock.run` is the command for the lock screen, `zig-wm lock` if it is not set.
+the time when the computer wakes up. `.lock.run` is the command for the lock screen, `drift lock` if it is not set.
 `.after_lock` turns the monitors off sooner while the screen is locked, also if you locked it yourself.
 
 - The screen is locked before the computer sleeps. Sleep waits until River says that the screen is locked, but
   systemd-logind waits only for 5 seconds unless `InhibitDelayMaxSec` is changed.
   Until then, the command runs again every second.
-- The command for the lock screen can also run while the screen is locked already. `zig-wm lock` and hyprlock can
+- The command for the lock screen can also run while the screen is locked already. `drift lock` and hyprlock can
   deal with that.
 - Videos and calls keep the screen on. Applications ask for it with the Wayland protocol idle-inhibit, with
   `org.freedesktop.ScreenSaver` on D-Bus, or with `systemd-inhibit`. Only one program can answer on D-Bus, so do
@@ -143,18 +143,18 @@ the time when the computer wakes up. `.lock.run` is the command for the lock scr
 
 ### Lock screen
 
-`zig-wm lock` locks the session with the Wayland protocol ext-session-lock and asks for your password. Until the
+`drift lock` locks the session with the Wayland protocol ext-session-lock and asks for your password. Until the
 password was right, River shows no window, and only keys with `.locked = true` work. If the lock screen crashes, the
 session stays locked and the lock screen starts again with a plain background.
 
     .lock = .{ .image = "~/Pictures/wallpaper.jpg", .font = "Noto Sans" },
     .binds = .{
-        .{ .key = "super+shift+Escape", .locked = true, .do = .{ .spawn = "zig-wm lock" } },
+        .{ .key = "super+shift+Escape", .locked = true, .do = .{ .spawn = "drift lock" } },
     },
 
 - The image is a JPEG or PNG file and covers every monitor. JPEG needs libjpeg-turbo, which is loaded when it is
   installed. Without an image, the screen has the colour `.background`.
-- The password is checked by PAM with the service `zig-wm` if you add a file `/etc/pam.d/zig-wm`, and otherwise
+- The password is checked by PAM with the service `drift` if you add a file `/etc/pam.d/drift`, and otherwise
   with the service `su`, which exists on nearly every system. Without both, the screen is not locked. Add the file if
   `su` lets you in without a password on your system, because then any password would unlock the screen.
 - Escape, Ctrl+U and Ctrl+Backspace clear the password. Dead keys and input methods do not work.
@@ -168,13 +168,13 @@ session stays locked and the lock screen starts again with a plain background.
 
 ### Wallpaper
 
-`zig-wm wallpaper` replaces programs like swaybg:
+`drift wallpaper` replaces programs like swaybg:
 
     .outputs = .{
         .{ .name = "DP-3", .wallpaper = "~/Pictures/wallpaper.jpg" },
     },
     .autostart = .{
-        "until zig-wm wallpaper; do sleep 1; done",
+        "until drift wallpaper; do sleep 1; done",
     },
 
 - The image is a JPEG or PNG file. It covers the whole monitor, and what does not fit is cut off on both sides. JPEG
@@ -184,7 +184,7 @@ session stays locked and the lock screen starts again with a plain background.
   shows the new one after the monitor has had no windows for a second.
 - The rotation in the EXIF data of photos is ignored. `magick photo.jpg -auto-orient wallpaper.jpg` makes an upright
   copy.
-- It is a process of its own, so the wallpaper stays while zig-wm starts again.
+- It is a process of its own, so the wallpaper stays while drift starts again.
 
 ### Screen sharing
 
@@ -193,7 +193,7 @@ monitors and windows, put this in `~/.config/xdg-desktop-portal-wlr/config`:
 
     [screencast]
     chooser_type=dmenu
-    chooser_cmd=$HOME/.local/bin/zig-wm pick
+    chooser_cmd=$HOME/.local/bin/drift pick
 
 Then restart the portal with `systemctl --user restart xdg-desktop-portal-wlr.service`. In the picker, use the
 arrow keys and Return, or click. Escape cancels.
@@ -229,7 +229,7 @@ workspaces.
 - Click a workspace to see its windows. Click beside the windows to open it.
 - Middle click a window to close it, or press Delete.
 
-The small workspaces show the wallpaper. zig-wm takes a new picture of it when a monitor has had no windows for a
+The small workspaces show the wallpaper. drift takes a new picture of it when a monitor has had no windows for a
 second.
 
 ## Test
