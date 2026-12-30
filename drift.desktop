@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=drift
+Name=Drift
 Comment=Floating, keyboard driven session on the River compositor
 Exec=@HOME@/.local/bin/drift session
 Icon=drift
