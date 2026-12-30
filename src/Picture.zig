@@ -68,14 +68,6 @@ pub const Place = struct {
     }
 };
 
-const Crop = struct { part: Rect, w: i32, h: i32, right: *Picture, bottom: *Picture };
-
-/// The colours of the edge come from this column, counted from the right. Most terminals have no text there, and a
-/// round corner is almost at its full height.
-const edge = 2.5;
-/// The colour below the picture comes from this row, counted from the bottom, which is above a round corner.
-const above_corner = 16.5;
-
 /// Null after it was closed.
 window: ?*Window,
 surface: *wl.Surface,
@@ -94,9 +86,8 @@ drawn: ?struct { w: i32, h: i32, opacity: f64, generation: u32 } = null,
 stale: bool = false,
 /// It is still needed.
 used: bool = true,
-/// If set, the picture keeps its size. What does not fit into its place is cut off, and what is missing on the right
-/// and at the bottom gets the colours of its edge.
-crop: ?Crop = null,
+/// If set, this part of the buffer keeps its size, and what does not fit into the place is cut off.
+crop: ?Rect = null,
 /// How much of the picture is left. This is not for its titlebar.
 fade: f64 = 1,
 /// The picture of the titlebar, and the width for which it was drawn.
@@ -129,21 +120,8 @@ pub fn addBar(p: *Picture, parent: *wl.Surface) !void {
     p.bar = try create(p.window, parent, parent, p.now);
 }
 
-/// Show the part of the buffer in this size, wherever the picture moves.
-pub fn keepSize(p: *Picture, parent: *wl.Surface, buffer: *wl.Buffer, part: Rect, w: i32, h: i32) !void {
-    const right = try create(null, parent, parent, p.now);
-    errdefer right.destroy();
-    const bottom = try create(null, parent, parent, p.now);
-    for ([_]*Picture{ right, bottom }) |picture| picture.useBuffer(buffer, part);
-    p.crop = .{ .part = part, .w = w, .h = h, .right = right, .bottom = bottom };
-}
-
 pub fn destroy(p: *Picture) void {
     if (p.bar) |bar| bar.destroy();
-    if (p.crop) |crop| {
-        crop.right.destroy();
-        crop.bottom.destroy();
-    }
     if (p.alpha) |alpha| alpha.destroy();
     p.viewport.destroy();
     p.subsurface.destroy();
@@ -203,11 +181,10 @@ pub fn commit(p: *Picture, area: Rect) void {
     p.subsurface.setPosition(round(p.now.x) - area.x, round(p.now.y) - area.y);
     var w: i32 = @max(1, round(p.now.w));
     var h: i32 = @max(1, round(p.now.h));
-    if (p.crop) |crop| {
-        p.commitEdges(crop, w, h, area);
-        w = @min(w, crop.w);
-        h = @min(h, crop.h);
-        p.viewport.setSource(.fromInt(@intCast(crop.part.x)), .fromInt(@intCast(crop.part.y)), share(crop.part.w, w, crop.w), share(crop.part.h, h, crop.h));
+    if (p.crop) |part| {
+        w = @min(w, part.w);
+        h = @min(h, part.h);
+        p.viewport.setSource(.fromInt(@intCast(part.x)), .fromInt(@intCast(part.y)), .fromInt(@intCast(w)), .fromInt(@intCast(h)));
     }
     p.viewport.setDestination(w, h);
     // The small picture is already transparent.
@@ -215,32 +192,6 @@ pub fn commit(p: *Picture, area: Rect) void {
     if (p.alpha) |alpha| setOpacity(alpha, opacity);
     p.surface.commit();
     if (p.bar) |bar| p.commitBar(bar, area) catch |err| log.err("no titlebar: {t}", .{err});
-}
-
-fn commitEdges(p: *Picture, crop: Crop, w: i32, h: i32, area: Rect) void {
-    const part_right: f64 = @floatFromInt(crop.part.right());
-    const part_bottom: f64 = @floatFromInt(crop.part.bottom());
-    const x: wl.Fixed = .fromDouble(@max(0, part_right - edge));
-    const y: wl.Fixed = .fromDouble(@max(0, part_bottom - above_corner));
-    // So narrow that River does not mix the colour with the ones next to it.
-    const narrow: wl.Fixed = @fromBackingInt(@intCast(1));
-    const inner_h = @min(h, crop.h);
-    // The first row is transparent in a round corner.
-    crop.right.viewport.setSource(x, .fromInt(@intCast(crop.part.y + 1)), narrow, share(crop.part.h - 1, inner_h, crop.h));
-    crop.bottom.viewport.setSource(x, y, narrow, narrow);
-    const left = round(p.now.x);
-    const top = round(p.now.y);
-    crop.right.now = .init(.{ .x = left + crop.w, .y = top, .w = w - crop.w, .h = inner_h }, if (w > crop.w) p.now.opacity else 0);
-    crop.bottom.now = .init(.{ .x = left, .y = top + crop.h, .w = w, .h = h - crop.h }, if (h > crop.h) p.now.opacity else 0);
-    for ([_]*Picture{ crop.right, crop.bottom }) |picture| {
-        picture.fade = p.fade;
-        picture.commit(area);
-    }
-}
-
-/// The pixels of a buffer for this part of a length.
-fn share(pixels: i32, part: i32, whole: i32) wl.Fixed {
-    return .fromDouble(@as(f64, @floatFromInt(pixels)) * @as(f64, @floatFromInt(part)) / @as(f64, @floatFromInt(whole)));
 }
 
 fn commitBar(p: *Picture, bar: *Picture, area: Rect) !void {

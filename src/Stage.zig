@@ -3,8 +3,9 @@
 //!
 //! Workspaces slide with the real windows. River cannot scale windows or make them transparent, so a window that
 //! appears or disappears is hidden while a picture of it moves. A window that changes its size gets the new one at
-//! once and is cut off where its edges are at the moment. The picture of its old content covers it until the program
-//! had time to draw the new one, and then fades.
+//! once and is cut off where its edges are at the moment. Pictures of its old and its new content cover it. Both fill
+//! the window at every moment, so that what is in its middle stays there, and the old one fades. The text of a
+//! terminal is at the top left and would look too large, so there only the old content fades, in its own size.
 const Stage = @This();
 
 const std = @import("std");
@@ -31,10 +32,16 @@ const round = Picture.round;
 const reveal_at = 0.8;
 /// Workspaces have a longer way than a window which changes, so they take more time.
 const slide_ms = 400;
-/// The old content of a window that changes its size fades after this part of the time.
-const old_until = 0.6;
-/// Until then it is as good as opaque. River asks a program to draw only if its window is not covered completely.
-const old_opacity = 0.995;
+const resize_ms = 220;
+/// The old content of a window that changes its size fades between these parts of the time. Firefox needs 150 ms to
+/// draw the new one, terminals are ready at once.
+const Fade = struct { from: f64, to: f64 };
+const program_fade: Fade = .{ .from = 0.62, .to = 0.92 };
+const terminal_fade: Fade = .{ .from = 0, .to = 0.35 };
+/// The new content is smaller than the window until the end.
+const smaller_terminal_fade: Fade = .{ .from = 0.75, .to = 1 };
+/// The pictures are only as good as opaque. River asks a program to draw only if its window is not covered completely.
+const covering = 0.995;
 const fade_ms = 80;
 /// Nothing waits forever, for example if the output is off. In units of the timer.
 const tick_ms = 50;
@@ -74,6 +81,9 @@ pub const Effect = struct {
     state: State = .waiting,
     capture: *Previews.Capture,
     picture: ?*Picture = null,
+    /// The new content of a window that changes its size.
+    fresh_capture: ?*Previews.Capture = null,
+    fresh: ?*Picture = null,
     /// When the movement and the fading began, in the time of River.
     start: ?u32 = null,
     fade: ?u32 = null,
@@ -135,6 +145,32 @@ pub const Effect = struct {
         wm.markDirty();
     }
 
+    /// There is a new picture of the new content.
+    pub fn renewed(effect: *Effect) void {
+        const large = effect.fresh_capture.?.result() orelse return;
+        const picture = effect.fresh orelse Picture.create(null, effect.stage.surface, effect.picture.?.surface, effect.picture.?.now) catch |err| {
+            return log.err("{t}", .{err});
+        };
+        effect.fresh = picture;
+        picture.fade = covering;
+        picture.useBuffer(large.buffer, large.part);
+    }
+
+    /// Show the pictures of a window that changes its size. Must be called during a render sequence.
+    fn commitBoth(effect: *Effect) void {
+        const picture = effect.picture.?;
+        const area = effect.stage.output.rect;
+        if (effect.fresh) |fresh| {
+            const window = effect.window.?;
+            fresh.now = picture.now;
+            // The program can choose another size, for example a terminal.
+            fresh.now.w *= @as(f64, @floatFromInt(window.w)) / picture.to.w;
+            fresh.now.h *= @as(f64, @floatFromInt(window.h)) / picture.to.h;
+            fresh.commit(area);
+        }
+        picture.commit(area);
+    }
+
     /// The window is gone. If there is a picture of it, let that disappear.
     pub fn windowClosed(effect: *Effect) void {
         const window = effect.window.?;
@@ -157,6 +193,8 @@ pub const Effect = struct {
         if (effect.window) |window| window.effect = null;
         if (effect.picture) |picture| picture.destroy();
         effect.capture.destroy();
+        if (effect.fresh) |picture| picture.destroy();
+        if (effect.fresh_capture) |capture| capture.destroy();
         wm.gpa.destroy(effect);
         wm.markDirty();
     }
@@ -201,8 +239,9 @@ pub const Effect = struct {
         if (from.bar > 0 or to.bar > 0) try picture.addBar(effect.stage.surface);
         effect.move(to);
         if (effect.kind == .resize) {
-            try picture.keepSize(effect.stage.surface, large.buffer, large.part, window.w, window.h);
-            picture.fade = old_opacity;
+            picture.fade = covering;
+            const app = try wm.icons.get(window.app_id orelse "");
+            if (app.terminal) picture.crop = large.part;
             effect.enter(.asking);
         }
         picture.commit(effect.stage.output.rect);
@@ -225,10 +264,13 @@ pub const Effect = struct {
         const picture = effect.picture orelse return;
         if (effect.state == .asking or effect.state == .asked) return;
         if (effect.start == null) effect.start = time;
-        const part = @min(1, elapsed(effect.start.?, time) / Picture.glide_ms);
-        picture.advance(Picture.ease(part));
-        if (picture.crop != null) {
-            picture.fade = @min(old_opacity, (1 - part) / (1 - old_until));
+        const resizes = effect.kind == .resize;
+        const part = @min(1, elapsed(effect.start.?, time) / @as(f64, if (resizes) resize_ms else Picture.glide_ms));
+        picture.advance(if (resizes) easeBoth(part) else Picture.ease(part));
+        if (resizes) {
+            const smaller = picture.to.w < picture.from.w or picture.to.h < picture.from.h;
+            const fade = if (picture.crop == null) program_fade else if (smaller) smaller_terminal_fade else terminal_fade;
+            picture.fade = std.math.clamp((fade.to - part) / (fade.to - fade.from), 0, covering);
             // The picture moves in the next render sequence, together with the window.
             wm.markDirty();
             if (part == 1) effect.drop();
@@ -260,6 +302,11 @@ fn placeOf(box: geometry.Rect, frame: geometry.Frame) Picture.Place {
 /// Where the window was drawn the last time.
 fn present(window: *const Window) Picture.Place {
     return placeOf(window.currentRect(), window.sent.frame);
+}
+
+/// Slow at both ends. While the old content is there, its window has almost its old size.
+fn easeBoth(part: f64) f64 {
+    return part * part * (3 - 2 * part);
 }
 
 fn elapsed(start: u32, time: u32) f64 {
@@ -445,8 +492,12 @@ pub fn render(stage: *Stage) void {
                 effect.giveUp();
             },
             .revealing => effect.enter(.fading),
-            .asked => effect.enter(.moving),
-            .moving => if (effect.kind == .resize) effect.picture.?.commit(stage.output.rect),
+            // River does not wait long for a slow program.
+            .asked => if (!effect.window.?.awaiting) {
+                effect.enter(.moving);
+                if (effect.picture.?.crop == null) effect.fresh_capture = wm.previews.takeAll(effect.window.?, effect);
+            },
+            .moving => if (effect.kind == .resize) effect.commitBoth(),
             else => {},
         }
     }

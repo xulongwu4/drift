@@ -119,6 +119,13 @@ pub fn takeOne(p: *Previews, window: *Window, effect: *Stage.Effect) ?*Capture {
     return new;
 }
 
+/// Take pictures for an animation for as long as the window changes.
+pub fn takeAll(p: *Previews, window: *Window, effect: *Stage.Effect) ?*Capture {
+    const new = p.takeOne(window, effect) orelse return null;
+    new.live = true;
+    return new;
+}
+
 /// Take one picture of an output for the overview. The caller has to destroy it. Null if that is not possible.
 pub fn takeWallpaper(p: *Previews, output: *Output) ?*Capture {
     const new = p.open(.{ .output = output }) catch |err| {
@@ -200,8 +207,9 @@ fn byteOrder(format: wl.Shm.Format) ?draw.Order {
 
 pub const Capture = struct {
     item: Switcher.Item,
-    /// The animation which the picture is for. It uses only the first one, in full size.
+    /// The animation which the picture is for. It uses only the first one, in full size, except if it is `live`.
     effect: ?*Stage.Effect = null,
+    live: bool = false,
     /// It is for `Wallpaper`.
     wallpaper: bool = false,
     session: *ext.ImageCopyCaptureSessionV1,
@@ -266,7 +274,7 @@ pub const Capture = struct {
         const row = std.mem.alignForward(i32, self.w, 4);
         const stride = row * @as(i32, @intCast(byteOrder(format).?.bytes()));
         if (self.frame != null or self.w == 0 or self.h == 0) return;
-        if (self.effect != null and self.taken) return;
+        if (self.effect != null and self.taken and !self.live) return;
         if (self.buffer) |buffer| if (buffer.w != self.w or buffer.h != self.h) self.dropBuffer();
         if (self.buffer == null) {
             const shared = try draw.allocateShared(@intCast(stride * self.h));
@@ -297,6 +305,9 @@ pub const Capture = struct {
         }
         frame.destroy();
         self.frame = null;
+        // A picture fails if the window got another size meanwhile.
+        const resized = if (self.buffer) |buffer| buffer.w != self.w or buffer.h != self.h else false;
+        if (self.live and (event == .ready or resized)) self.request() catch |err| log.err("no picture: {t}", .{err});
     }
 
     /// The picture is larger than the window if the program has surfaces outside of it. Firefox always has
@@ -321,7 +332,7 @@ pub const Capture = struct {
         self.part = part;
         if (self.effect) |effect| {
             self.taken = true;
-            return effect.captured();
+            return if (self.live) effect.renewed() else effect.captured();
         }
         const part_w, const part_h = if (sideways) .{ part.h, part.w } else .{ part.w, part.h };
         const box = if (self.size) |size|

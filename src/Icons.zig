@@ -14,7 +14,7 @@ const log = std.log.scoped(.icons);
 /// Icons are loaded for this size and drawn smaller where that is needed.
 pub const size = 64;
 
-pub const App = struct { name: []const u8, icon: ?*c.cairo_surface_t };
+pub const App = struct { name: []const u8, icon: ?*c.cairo_surface_t, terminal: bool };
 
 arena: ?std.heap.ArenaAllocator = null,
 /// By app_id.
@@ -37,6 +37,7 @@ pub fn get(icons: *Icons, app_id: []const u8) !App {
     const app: App = .{
         .name = try keep.dupe(u8, entry.name orelse app_id),
         .icon = if (path) |p| icons.load(p) else null,
+        .terminal = entry.terminal,
     };
     try icons.apps.put(keep, try keep.dupe(u8, app_id), app);
     return app;
@@ -78,6 +79,7 @@ const Entry = struct {
     name: ?[]const u8 = null,
     icon: ?[]const u8 = null,
     class: ?[]const u8 = null,
+    terminal: bool = false,
 
     fn parse(text: []const u8) Entry {
         var entry: Entry = .{};
@@ -93,6 +95,7 @@ const Entry = struct {
             if (mem.eql(u8, key, "Name")) entry.name = value;
             if (mem.eql(u8, key, "Icon")) entry.icon = value;
             if (mem.eql(u8, key, "StartupWMClass")) entry.class = value;
+            if (mem.eql(u8, key, "Categories")) entry.terminal = mem.indexOf(u8, value, "TerminalEmulator") != null;
         }
         return entry;
     }
@@ -297,6 +300,8 @@ test "a desktop entry is read without its actions" {
     try std.testing.expectEqualStrings("Brave Web Browser", entry.name.?);
     try std.testing.expectEqualStrings("brave-browser", entry.icon.?);
     try std.testing.expectEqualStrings("Brave-browser", entry.class.?);
+    try std.testing.expect(!entry.terminal);
+    try std.testing.expect(Entry.parse("[Desktop Entry]\nCategories=System;TerminalEmulator;").terminal);
 }
 
 test "the best desktop entry for an application" {
