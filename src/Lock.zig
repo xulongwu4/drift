@@ -15,6 +15,7 @@ const c = @import("c");
 const wayland = @import("wayland");
 const wl = wayland.client.wl;
 const ext = wayland.client.ext;
+const zxdg = wayland.client.zxdg;
 const xkb = @import("xkbcommon");
 
 const auth = @import("waylock/auth.zig");
@@ -41,6 +42,7 @@ compositor: ?*wl.Compositor = null,
 subcompositor: ?*wl.Subcompositor = null,
 shm: ?*wl.Shm = null,
 manager: ?*ext.SessionLockManagerV1 = null,
+xdg_outputs: ?*zxdg.OutputManagerV1 = null,
 session: ?*ext.SessionLockV1 = null,
 outputs: std.ArrayList(*Output) = .empty,
 seats: std.ArrayList(*Seat) = .empty,
@@ -233,8 +235,10 @@ fn lock(init: std.process.Init, config_path: ?[]const u8, service: [:0]const u8,
     const registry = try display.getRegistry();
     registry.setListener(*Lock, handleRegistry, &l);
     if (display.roundtrip() != .SUCCESS) return error.RoundtripFailed;
-    if (l.compositor == null or l.subcompositor == null or l.shm == null or l.manager == null) {
-        log.err("the compositor does not support ext-session-lock-v1", .{});
+    if (l.compositor == null or l.subcompositor == null or l.shm == null or l.manager == null or
+        l.xdg_outputs == null or l.xdg_outputs.?.getVersion() < 3)
+    {
+        log.err("the compositor does not support ext-session-lock-v1 or version 3 of xdg-output", .{});
         return .not_locked;
     }
     // Before the session is locked, because River waits only 0.2 seconds for the picture.
@@ -331,7 +335,7 @@ fn handleRegistry(registry: *wl.Registry, event: wl.Registry.Event, l: *Lock) vo
 fn registryEvent(l: *Lock, registry: *wl.Registry, event: wl.Registry.Event) !void {
     switch (event) {
         .global => |args| {
-            inline for (.{ "compositor", "subcompositor", "shm", "manager" }) |global| {
+            inline for (.{ "compositor", "subcompositor", "shm", "manager", "xdg_outputs" }) |global| {
                 const T = @typeInfo(@typeInfo(@FieldType(Lock, global)).optional.child).pointer.child;
                 if (std.mem.orderZ(u8, args.interface, T.interface.name) == .eq)
                     @field(l, global) = try registry.bind(args.name, T, @min(args.version, T.generated_version));
@@ -710,10 +714,11 @@ const Output = struct {
     name: u32,
     obj: *wl.Output,
     scale: i32 = 1,
-    mode: [2]i32 = .{ 0, 0 },
-    transform: wl.Output.Transform = .normal,
-    /// Whether one of these is new since the last done event.
-    changed: bool = false,
+    /// The scale that the surface was drawn with.
+    drawn_scale: i32 = 0,
+    /// Tells the logical size, which also depends on the mode, the transform and the exact scale.
+    xdg_output: ?*zxdg.OutputV1 = null,
+    size: [2]i32 = .{ 0, 0 },
     surface: ?*wl.Surface = null,
     lock_surface: *ext.SessionLockSurfaceV1 = undefined,
     bar: Part = undefined,
@@ -727,6 +732,11 @@ const Output = struct {
     /// Show the lock screen on this output.
     fn cover(output: *Output) !void {
         const l = output.lock;
+        // Before the surface, so that the size is known when the surface gets it.
+        if (output.xdg_output == null) {
+            output.xdg_output = try l.xdg_outputs.?.getXdgOutput(output.obj);
+            output.xdg_output.?.setListener(*Output, handleXdgOutput, output);
+        }
         const surface = try l.compositor.?.createSurface();
         output.bar = try .create(l, surface);
         output.box = try .create(l, surface);
@@ -737,6 +747,7 @@ const Output = struct {
 
     fn destroy(output: *Output) void {
         output.uncover();
+        if (output.xdg_output) |xdg_output| xdg_output.destroy();
         output.obj.release();
         output.lock.gpa.destroy(output);
     }
@@ -757,28 +768,24 @@ const Output = struct {
 
     fn handleEvent(_: *wl.Output, event: wl.Output.Event, output: *Output) void {
         switch (event) {
-            .geometry => |args| {
-                output.changed = output.changed or args.transform != output.transform;
-                output.transform = args.transform;
-            },
-            .mode => |args| if (args.flags.current) {
-                const mode = .{ args.width, args.height };
-                output.changed = output.changed or !std.meta.eql(output.mode, mode);
-                output.mode = mode;
-            },
-            .scale => |args| {
-                // It is sent only for a new scale, but 1.25 and 1.5 are both 2 here.
-                output.changed = true;
-                output.scale = args.factor;
-            },
+            // River also sends it when the monitor is switched on, with the same scale.
+            .scale => |args| output.scale = args.factor,
             .done => {
-                // River tells the size only to a new surface.
-                if (output.changed and output.w != 0 and output.lock.session != null) {
+                // River tells the size only to a new surface. Until that is drawn, the output is
+                // black, so keep the old one if it still fits.
+                const fits = output.scale == output.drawn_scale and output.size[0] == output.w and output.size[1] == output.h;
+                if (!fits and output.w != 0 and output.lock.session != null) {
                     output.uncover();
                     output.cover() catch |err| giveUp(err);
                 }
-                output.changed = false;
             },
+            else => {},
+        }
+    }
+
+    fn handleXdgOutput(_: *zxdg.OutputV1, event: zxdg.OutputV1.Event, output: *Output) void {
+        switch (event) {
+            .logical_size => |args| output.size = .{ args.width, args.height },
             else => {},
         }
     }
@@ -788,6 +795,7 @@ const Output = struct {
         lock_surface.ackConfigure(args.serial);
         output.w = @intCast(args.width);
         output.h = @intCast(args.height);
+        output.drawn_scale = output.scale;
         output.drawAll();
         // Only now can this surface get the keys, and a large image takes some time.
         output.lock.deaf_since = null;
