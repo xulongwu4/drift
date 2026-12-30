@@ -29,6 +29,8 @@ const round = Picture.round;
 
 /// The window comes back below its picture after this part of the time. The picture then fades.
 const reveal_at = 0.8;
+/// Workspaces have a longer way than a window which changes, so they take more time.
+const slide_ms = 400;
 /// The old content of a window that changes its size fades after this part of the time.
 const old_until = 0.6;
 /// Until then it is as good as opaque. River asks a program to draw only if its window is not covered completely.
@@ -478,7 +480,7 @@ fn handleFrame(callback: *wl.Callback, event: wl.Callback.Event, stage: *Stage) 
     const time = event.done.callback_data;
     if (stage.slide) |*slide| {
         if (slide.start == null) slide.start = time;
-        const part = elapsed(slide.start.?, time) / Picture.glide_ms;
+        const part = elapsed(slide.start.?, time) / slide_ms;
         if (part >= 1) {
             stage.slide = null;
         } else slide.camera = std.math.lerp(slide.from, @as(f64, @floatFromInt(slide.to)), Picture.ease(part));
