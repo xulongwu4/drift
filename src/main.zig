@@ -9,6 +9,7 @@ const zwlr = wayland.client.zwlr;
 const ext = wayland.client.ext;
 const zigwm = wayland.client.zigwm;
 
+const Background = @import("Background.zig");
 const ButtonLayout = @import("ButtonLayout.zig");
 const cfg = @import("config.zig");
 const Idle = @import("Idle.zig");
@@ -33,6 +34,7 @@ const usage =
     \\       zig-wm pick                       choose a monitor or window to share, for a portal
     \\       zig-wm idle                       lock and turn monitors off when idle, lock before sleep
     \\       zig-wm lock                       lock the screen, returns when it is locked
+    \\       zig-wm wallpaper                  show the wallpapers of the monitors
     \\
     \\options:
     \\  --config <path>   default: $XDG_CONFIG_HOME/zig-wm/config.zon
@@ -71,8 +73,9 @@ pub fn main(init: std.process.Init) !void {
 
     const idle = std.mem.eql(u8, command, "idle");
     const lock = std.mem.eql(u8, command, "lock");
+    const wallpaper = std.mem.eql(u8, command, "wallpaper");
     // They are started in the session, and read the same file as the window manager.
-    if ((idle or lock) and config_path == null) config_path = init.environ_map.get("ZIG_WM_CONFIG");
+    if ((idle or lock or wallpaper) and config_path == null) config_path = init.environ_map.get("ZIG_WM_CONFIG");
     const path = config_path orelse try userPath(init, arena, "zig-wm/config.zon") orelse fail("HOME is not set\n", .{});
     if (lock) {
         Lock.run(init, path) catch |err| fail("the screen is not locked: {t}\n", .{err});
@@ -92,6 +95,10 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, command, "session")) return session(init, arena, path, &loaded.config, autostart);
     if (idle) {
         try Idle.run(init, path, loaded);
+        std.process.exit(0);
+    }
+    if (wallpaper) {
+        try Background.run(init, path, loaded);
         std.process.exit(0);
     }
     if (command.len > 0) fail(usage, .{});
@@ -499,6 +506,7 @@ test {
     _ = Idle;
     _ = Lock;
     _ = @import("draw.zig");
+    _ = @import("images.zig");
     _ = cfg;
 }
 

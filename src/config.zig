@@ -139,6 +139,8 @@ pub const Config = struct {
             flipped_180,
             flipped_270,
         } = null,
+        /// A JPEG or PNG file which "zig-wm wallpaper" shows on this output.
+        wallpaper: ?[]const u8 = null,
     };
 
     pub const Env = struct { name: []const u8, value: []const u8 };
@@ -292,8 +294,7 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
         return invalid(message, "strength outside 0-4 for", "shadow");
     const preview_height = config.switcher.preview_height;
     if (preview_height < 40 or preview_height > 600) return invalid(message, "preview_height outside 40-600 for", "switcher");
-    if (config.lock.image) |path| if (!mem.startsWith(u8, path, "/") and !mem.startsWith(u8, path, "~/"))
-        return invalid(message, "not an absolute path", path);
+    if (config.lock.image) |path| try validatePath(path, message);
     const idle = &config.idle;
     for ([_]?u32{
         if (idle.lock) |lock| lock.after else null,
@@ -310,6 +311,11 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
     for (config.outputs) |output| if (output.position) |p| {
         if (p[0] < 0 or p[1] < 0) return invalid(message, "negative position for output", output.name);
     };
+    for (config.outputs) |output| if (output.wallpaper) |path| try validatePath(path, message);
+}
+
+fn validatePath(path: []const u8, message: *std.Io.Writer) !void {
+    if (!mem.startsWith(u8, path, "/") and !mem.startsWith(u8, path, "~/")) return invalid(message, "not an absolute path", path);
 }
 
 /// Parse a single action which is written like in the configuration.
@@ -446,7 +452,7 @@ test "parse a configuration" {
         \\.{
         \\    .gaps = 5,
         \\    .animations = .{ .workspaces = true },
-        \\    .outputs = .{.{ .name = "DP-3", .transform = .@"90", .position = .{ 1080, 1440 } }},
+        \\    .outputs = .{.{ .name = "DP-3", .transform = .@"90", .position = .{ 1080, 1440 }, .wallpaper = "~/b.jpg" }},
         \\    .rules = .{.{ .app_id = "mpv", .workspace = 9, .size = .{ .percent = .{ 40, 50 } }, .pinned = .everywhere }},
         \\    .binds = .{
         \\        .{ .key = "super+Return", .do = .{ .spawn = "ghostty" } },
@@ -465,6 +471,7 @@ test "parse a configuration" {
     try std.testing.expectEqual(.workspace, loaded.config.binds[2].do.toggle_pin);
     try std.testing.expectEqual(.everywhere, loaded.config.rules[0].pinned.?);
     try std.testing.expectEqual(1080, loaded.config.outputs[0].position.?[0]);
+    try std.testing.expectEqualStrings("~/b.jpg", loaded.config.outputs[0].wallpaper.?);
 }
 
 test "report mistakes" {
@@ -479,6 +486,9 @@ test "report mistakes" {
     message = .fixed(&buf);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .outputs = .{.{ .name = \"DP-3\", .position = .{ 0, -1 } }} }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "DP-3") != null);
+    message = .fixed(&buf);
+    try std.testing.expectError(error.InvalidConfig, testParse(".{ .outputs = .{.{ .name = \"DP-3\", .wallpaper = \"b.jpg\" }} }", &message));
+    try std.testing.expect(mem.indexOf(u8, message.buffered(), "b.jpg") != null);
     message = .fixed(&buf);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 24, .active = -1 } }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "shadow") != null);

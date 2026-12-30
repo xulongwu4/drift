@@ -48,6 +48,7 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 | `zig-wm pick` | Choose a monitor or a window to share and print it, see below |
 | `zig-wm idle` | Lock the screen and turn the monitors off when idle, see below |
 | `zig-wm lock` | Lock the screen, see below. Returns when it is locked |
+| `zig-wm wallpaper` | Show the wallpapers of the monitors, see below |
 
 `--config <path>` selects another file. `--no-autostart` skips the autostart commands.
 
@@ -163,6 +164,26 @@ session stays locked and the lock screen starts again with a plain background.
   lock screen gets them about half a second after the drag has ended, so check that the password field shows what you
   type.
 - The lock keeps people out, not programs that already run under your name.
+
+### Wallpaper
+
+`zig-wm wallpaper` replaces programs like swaybg:
+
+    .outputs = .{
+        .{ .name = "DP-3", .wallpaper = "~/Pictures/wallpaper.jpg" },
+    },
+    .autostart = .{
+        "until zig-wm wallpaper; do sleep 1; done",
+    },
+
+- The image is a JPEG or PNG file. It covers the whole monitor, and what does not fit is cut off on both sides. JPEG
+  needs libjpeg-turbo, which is loaded when it is installed.
+- A monitor without `.wallpaper` stays black.
+- Changes of the configuration are shown at once. If the new image cannot be read, the old one stays. The overview
+  shows the new one after the monitor has had no windows for a second.
+- The rotation in the EXIF data of photos is ignored. `magick photo.jpg -auto-orient wallpaper.jpg` makes an upright
+  copy.
+- It is a process of its own, so the wallpaper stays while zig-wm starts again.
 
 ### Screen sharing
 
