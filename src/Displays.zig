@@ -75,6 +75,18 @@ fn send(d: *Displays) !void {
     configuration.apply();
 }
 
+/// A mistake in a name looks like a monitor which is not plugged in.
+fn reportMissing(d: *const Displays) void {
+    var buf: [256]u8 = undefined;
+    var names: std.Io.Writer = .fixed(&buf);
+    for (d.heads.items) |head| names.print(" {s}", .{head.name orelse "?"}) catch break;
+    for (wm.config().outputs) |*output| {
+        for (d.heads.items) |head| {
+            if (std.mem.eql(u8, output.name, head.name orelse "")) break;
+        } else log.warn("{s} is not connected, only{s}", .{ output.name, names.buffered() });
+    }
+}
+
 /// The mode with the closest refresh rate, or the highest one if hz is 0.
 fn findMode(head: *const Head, w: i32, h: i32, hz: f64) ?*Mode {
     var best: ?*Mode = null;
@@ -158,7 +170,7 @@ fn handleMode(_: *zwlr.OutputModeV1, event: zwlr.OutputModeV1.Event, mode: *Mode
 
 fn handleResult(obj: *zwlr.OutputConfigurationV1, event: zwlr.OutputConfigurationV1.Event, d: *Displays) void {
     switch (event) {
-        .succeeded => {},
+        .succeeded => d.reportMissing(),
         .failed => log.err("the output configuration was rejected", .{}),
         .cancelled => d.pending = true, // A new done event follows.
     }

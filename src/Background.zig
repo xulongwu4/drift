@@ -66,10 +66,11 @@ const Output = struct {
     }
 
     fn path(output: *const Output) ?[]const u8 {
-        for (output.background.loaded.config.outputs) |*wanted| {
-            if (std.mem.eql(u8, wanted.name, output.name)) return wanted.wallpaper;
+        const config = &output.background.loaded.config;
+        for (config.outputs) |*wanted| {
+            if (std.mem.eql(u8, wanted.name, output.name)) return wanted.wallpaper orelse config.wallpaper;
         }
-        return null;
+        return config.wallpaper;
     }
 
     /// Do what is missing to show the image of the configuration.

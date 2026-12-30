@@ -30,6 +30,8 @@ pub const Config = struct {
     keyboard: Keyboard = .{},
     pointers: []const Pointer = &.{},
     outputs: []const Output = &.{},
+    /// Like the one of an output, for the outputs which have none of their own.
+    wallpaper: ?[]const u8 = null,
     env: []const Env = &.{},
     /// Shell commands which run once when the session starts.
     autostart: []const []const u8 = &.{},
@@ -123,6 +125,7 @@ pub const Config = struct {
     };
 
     pub const Output = struct {
+        /// The connector, for example DP-3. The log tells if it is not connected.
         name: []const u8,
         enabled: bool = true,
         mode: ?struct { w: i32, h: i32, hz: f64 = 0 } = null,
@@ -311,6 +314,7 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
     for (config.outputs) |output| if (output.position) |p| {
         if (p[0] < 0 or p[1] < 0) return invalid(message, "negative position for output", output.name);
     };
+    if (config.wallpaper) |path| try validatePath(path, message);
     for (config.outputs) |output| if (output.wallpaper) |path| try validatePath(path, message);
 }
 
@@ -452,6 +456,7 @@ test "parse a configuration" {
         \\.{
         \\    .gaps = 5,
         \\    .animations = .{ .workspaces = true },
+        \\    .wallpaper = "~/a.jpg",
         \\    .outputs = .{.{ .name = "DP-3", .transform = .@"90", .position = .{ 1080, 1440 }, .wallpaper = "~/b.jpg" }},
         \\    .rules = .{.{ .app_id = "mpv", .workspace = 9, .size = .{ .percent = .{ 40, 50 } }, .pinned = .everywhere }},
         \\    .binds = .{
@@ -472,6 +477,7 @@ test "parse a configuration" {
     try std.testing.expectEqual(.everywhere, loaded.config.rules[0].pinned.?);
     try std.testing.expectEqual(1080, loaded.config.outputs[0].position.?[0]);
     try std.testing.expectEqualStrings("~/b.jpg", loaded.config.outputs[0].wallpaper.?);
+    try std.testing.expectEqualStrings("~/a.jpg", loaded.config.wallpaper.?);
 }
 
 test "report mistakes" {
@@ -489,6 +495,9 @@ test "report mistakes" {
     message = .fixed(&buf);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .outputs = .{.{ .name = \"DP-3\", .wallpaper = \"b.jpg\" }} }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "b.jpg") != null);
+    message = .fixed(&buf);
+    try std.testing.expectError(error.InvalidConfig, testParse(".{ .wallpaper = \"a.jpg\" }", &message));
+    try std.testing.expect(mem.indexOf(u8, message.buffered(), "a.jpg") != null);
     message = .fixed(&buf);
     try std.testing.expectError(error.InvalidConfig, testParse(".{ .shadow = .{ .size = 24, .active = -1 } }", &message));
     try std.testing.expect(mem.indexOf(u8, message.buffered(), "shadow") != null);

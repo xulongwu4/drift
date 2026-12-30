@@ -178,7 +178,7 @@ session stays locked and the lock screen starts again with a plain background.
 
 - The image is a JPEG or PNG file. It covers the whole monitor, and what does not fit is cut off on both sides. JPEG
   needs libjpeg-turbo, which is loaded when it is installed.
-- A monitor without `.wallpaper` stays black.
+- `.wallpaper` outside of `.outputs` is for the monitors which have none of their own. Without it, they stay black.
 - Changes of the configuration are shown at once. If the new image cannot be read, the old one stays. The overview
   shows the new one after the monitor has had no windows for a second.
 - The rotation in the EXIF data of photos is ignored. `magick photo.jpg -auto-orient wallpaper.jpg` makes an upright
