@@ -1,3 +1,5 @@
+<img src="icons/drift.svg" alt="" width="96">
+
 # drift
 
 A floating, keyboard driven window manager for Wayland, written in Zig. It runs on
@@ -32,6 +34,10 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 5. Add the session to the login screen:
 
        sed "s#@HOME@#$HOME#" drift.desktop | sudo tee /usr/share/wayland-sessions/drift.desktop
+
+   slick-greeter shows a badge beside the session:
+
+       sudo install -m 644 icons/badge.svg /usr/share/slick-greeter/badges/drift.svg
 
 `river` must be in the same directory as `drift` or in `PATH`.
 

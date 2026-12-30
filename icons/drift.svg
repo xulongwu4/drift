@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>drift</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#434c5e"/>
+      <stop offset="1" stop-color="#2e3440"/>
+    </linearGradient>
+    <clipPath id="shape">
+      <rect x="16" y="16" width="224" height="224" rx="52"/>
+    </clipPath>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#tile)"/>
+  <g clip-path="url(#shape)">
+    <!-- The window and its titlebar -->
+    <g transform="rotate(-9 128 112)">
+      <rect x="62" y="56" width="132" height="112" rx="16" fill="#eceff4"/>
+      <path d="M62 86V72a16 16 0 0 1 16-16H178a16 16 0 0 1 16 16V86Z" fill="#88c0d0"/>
+    </g>
+    <!-- The river -->
+    <path d="M16 158C52 134 90 136 128 154S204 176 240 150V240H16Z" fill="#81a1c1"/>
+    <path d="M16 192C56 170 92 174 128 190S204 210 240 186V240H16Z" fill="#5e81ac"/>
+  </g>
+</svg>

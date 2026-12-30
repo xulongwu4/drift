@@ -83,6 +83,7 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{ .name = "drift", .root_module = root });
     b.installArtifact(exe);
+    b.installFile("icons/drift.svg", "share/icons/hicolor/scalable/apps/drift.svg");
 
     const tests = b.addTest(.{ .root_module = root });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);

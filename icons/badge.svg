@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <title>drift</title>
+  <!-- White is kept, black is cut out of the disc -->
+  <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="22" height="22">
+    <rect width="22" height="22" fill="#fff"/>
+    <!-- The window and the line below its titlebar -->
+    <g transform="rotate(-9 11 8)">
+      <rect x="6" y="3.4" width="10" height="10" rx="1.4" fill="#000"/>
+      <path d="M6 6.4H16" stroke="#fff"/>
+    </g>
+    <!-- The river, with a gap to the window -->
+    <path d="M0 13.8C4 11.6 7.5 11.8 11 13.2S18 14.6 22 12.4V22H0Z" fill="#fff" stroke="#fff" stroke-width="2.4"/>
+    <g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round">
+      <path d="M4 13.5C6.3 12.3 8.7 12.5 11 13.5S15.7 14.7 18 13.5"/>
+      <path d="M6 17C7.7 16.1 9.3 16.3 11 17S14.3 17.9 16 17"/>
+    </g>
+  </mask>
+  <circle cx="11" cy="11" r="11" fill="#fff" mask="url(#cut)"/>
+</svg>
