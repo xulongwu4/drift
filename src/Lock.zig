@@ -891,16 +891,21 @@ const Output = struct {
         const count = std.unicode.utf8CountCodepoints(l.password.buffer) catch 0;
         if (count == 0) {
             const hint = if (l.checking) "Checking\u{2026}" else "Password";
-            return l.text(canvas, hint, "13", 0x8c8c8c, .{ .x = field.x + 10, .y = field.y, .w = field.w - 20, .h = field.h }, .left);
+            l.text(canvas, hint, "13", 0x8c8c8c, .{ .x = field.x + 8, .y = field.y + 1, .w = field.w - 20, .h = field.h }, .left);
+            if (l.checking) return;
         }
         draw.setColor(cr, white);
-        const room = @divTrunc(field.w - 20, dot_step);
-        for (0..@min(count, room)) |i| {
+        const dots: i32 = @intCast(@min(count, @divTrunc(field.w - 20, dot_step)));
+        for (0..@intCast(dots)) |i| {
             const x: f64 = @floatFromInt(field.x + 10 + dot_step * @as(i32, @intCast(i)));
             c.cairo_new_path(cr);
             c.cairo_arc(cr, x + 3, @floatFromInt(field.centerY()), 3, 0, 2 * std.math.pi);
             c.cairo_fill(cr);
         }
+        // The cursor, directly before the hint or after the last dot.
+        draw.setColor(cr, 0x8caaee);
+        c.cairo_rectangle(cr, field.x + 7 + if (dots > 0) dot_step * dots + 2 else 0, field.y + 5, 2, 26);
+        c.cairo_fill(cr);
     }
 };
 const dot_step = 8;
