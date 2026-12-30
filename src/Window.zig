@@ -388,15 +388,17 @@ pub fn render(window: *Window) void {
     window.x = rect.x;
     window.y = rect.y;
     const edges = if (window.effect) |effect| effect.edges() else null;
+    const area = if (offset) |o| o.area(window.frame().outer(rect)) else null;
     const position: [2]i32 = if (edges) |now|
         .{ Picture.round(now.x), Picture.round(now.y) }
+    else if (area) |a|
+        .{ rect.x + Picture.round(offset.?.distance * @as(f64, @floatFromInt(a.w))), rect.y }
     else
-        .{ rect.x + if (offset) |o| o.x else 0, rect.y };
+        .{ rect.x, rect.y };
     if (window.sent.position == null or !std.meta.eql(window.sent.position.?, position)) {
         window.node.setPosition(position[0], position[1]);
         window.sent.position = position;
     }
-    // A sliding window must not be visible on the next output.
     const clip: ?Rect = if (edges) |now| blk: {
         const border = window.frame().border;
         const top = @max(border, Picture.round(now.bar));
@@ -409,12 +411,7 @@ pub fn render(window: *Window) void {
             .w = border + w + if (w < window.w) 0 else border,
             .h = top + h + if (h < window.h) 0 else border,
         };
-    } else if (offset) |o| .{
-        .x = o.output.rect.x - position[0],
-        .y = o.output.rect.y - position[1],
-        .w = o.output.rect.w,
-        .h = o.output.rect.h,
-    } else null;
+    } else if (area) |a| .{ .x = a.x - position[0], .y = a.y - position[1], .w = a.w, .h = a.h } else null;
     if (!std.meta.eql(window.sent.clip, clip)) {
         const box = clip orelse Rect{};
         window.obj.setClipBox(box.x, box.y, box.w, box.h);

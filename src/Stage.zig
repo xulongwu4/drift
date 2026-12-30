@@ -374,16 +374,28 @@ fn hasWindows(ws: *const Wm.Workspace) bool {
     return false;
 }
 
-/// How far a window is from its place because its workspace slides, and on which output.
-pub fn offsetOf(window: *const Window) ?struct { output: *const Output, x: i32 } {
+pub const Offset = struct {
+    output: *const Output,
+    /// How far the window is from its place, as a part of the area in which it slides.
+    distance: f64,
+
+    /// The window at this place slides here, and is not visible on other outputs meanwhile.
+    pub fn area(offset: Offset, window: geometry.Rect) geometry.Rect {
+        var result = offset.output.rect;
+        for (wm.outputs.items) |output| result = geometry.growSlide(result, window, output.rect);
+        return result;
+    }
+};
+
+/// Null if the workspace of the window does not slide.
+pub fn offsetOf(window: *const Window) ?Offset {
     if (window.fullscreen or window.pinned() == .everywhere) return null;
     const ws = window.workspace;
     for (wm.outputs.items) |output| {
         if (output != ws.part_of orelse ws.output orelse output) continue;
         const slide = (output.stage orelse continue).slide orelse continue;
         const slot = slide.slots[ws.number - 1] orelse continue;
-        const distance = @as(f64, @floatFromInt(slot)) - slide.camera;
-        return .{ .output = output, .x = @intFromFloat(@round(distance * @as(f64, @floatFromInt(output.rect.w)))) };
+        return .{ .output = output, .distance = @as(f64, @floatFromInt(slot)) - slide.camera };
     }
     return null;
 }

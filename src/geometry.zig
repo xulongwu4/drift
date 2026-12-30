@@ -47,7 +47,31 @@ pub const Rect = struct {
             .h = r.h,
         };
     }
+
+    /// The smallest rectangle with both in it.
+    pub fn including(a: Rect, b: Rect) Rect {
+        const x = @min(a.x, b.x);
+        const y = @min(a.y, b.y);
+        return .{ .x = x, .y = y, .w = @max(a.right(), b.right()) - x, .h = @max(a.bottom(), b.bottom()) - y };
+    }
 };
+
+/// Make the area in which a window slides large enough for its part on another output. If that is a good part of the
+/// window, it crosses the whole width of the output, otherwise only the edge of the window is visible there.
+pub fn growSlide(area: Rect, window: Rect, output: Rect) Rect {
+    const x = @max(window.x, output.x);
+    const y = @max(window.y, output.y);
+    const w = @min(window.right(), output.right()) - x;
+    const h = @min(window.bottom(), output.bottom()) - y;
+    if (w <= 0 or h <= 0) return area;
+    const whole = w * 4 >= window.w;
+    return area.including(.{
+        .x = if (whole) output.x else x,
+        .y = y,
+        .w = if (whole) output.w else w,
+        .h = h,
+    });
+}
 
 pub const Direction = enum { left, down, up, right };
 
@@ -340,6 +364,21 @@ pub fn resize(start: Rect, edges: Edges, dx: i32, dy: i32, limits: Limits) Rect 
 
 const expectEqual = std.testing.expectEqual;
 const screen: Rect = .{ .x = 0, .y = 30, .w = 1920, .h = 1050 };
+
+test "a window slides on all outputs which it is on" {
+    const left: Rect = .{ .w = 1080, .h = 1920 };
+    const top: Rect = .{ .x = 1080, .w = 2560, .h = 1440 };
+    const below: Rect = .{ .x = 1080, .y = 1440, .w = 2560, .h = 1440 };
+    const inside: Rect = .{ .x = 1200, .y = 100, .w = 800, .h = 600 };
+    try expectEqual(top, growSlide(growSlide(top, inside, left), inside, below));
+    const high: Rect = .{ .x = 1200, .y = 1000, .w = 800, .h = 600 };
+    try expectEqual(Rect{ .x = 1080, .w = 2560, .h = 1600 }, growSlide(top, high, below));
+    const wide: Rect = .{ .x = 600, .y = 100, .w = 1000, .h = 600 };
+    try expectEqual(Rect{ .w = 3640, .h = 1440 }, growSlide(top, wide, left));
+    try expectEqual(Rect{ .w = 3640, .h = 1920 }, growSlide(left, wide, top));
+    const edge: Rect = .{ .x = 100, .y = 100, .w = 1000, .h = 600 };
+    try expectEqual(Rect{ .w = 1100, .h = 1920 }, growSlide(left, edge, top));
+}
 
 test "fitInto keeps windows inside the area" {
     try expectEqual(Rect{ .x = 0, .y = 30, .w = 100, .h = 100 }, (Rect{ .x = -50, .y = 0, .w = 100, .h = 100 }).fitInto(screen));
