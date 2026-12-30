@@ -46,6 +46,8 @@ outputs: std.ArrayList(Output) = .empty,
 
 lock_timer: Timer = .{ .step = .lock },
 screens_timer: Timer = .{ .step = .screens_off },
+/// Runs only while the screen is locked.
+locked_timer: Timer = .{ .step = .locked_screens_off },
 
 /// The connection to the window manager, whether it has answered, and what it said last.
 wm: i32 = -1,
@@ -75,7 +77,7 @@ inhibitors: Inhibitors = .{},
 const Output = struct { name: u32, obj: *wl.Output };
 
 const Timer = struct {
-    step: enum { lock, screens_off },
+    step: enum { lock, screens_off, locked_screens_off },
     obj: ?*ext.IdleNotificationV1 = null,
     /// Whether the step ran since the last input.
     done: bool = false,
@@ -242,7 +244,7 @@ fn handleRegistry(registry: *wl.Registry, event: wl.Registry.Event, d: *Idle) vo
             if (std.mem.orderZ(u8, global.interface, wl.Seat.interface.name) == .eq) {
                 if (d.seat == null) d.seat = registry.bind(global.name, wl.Seat, 1) catch null;
             } else if (std.mem.orderZ(u8, global.interface, ext.IdleNotifierV1.interface.name) == .eq) {
-                d.notifier = registry.bind(global.name, ext.IdleNotifierV1, 1) catch null;
+                if (global.version >= 2) d.notifier = registry.bind(global.name, ext.IdleNotifierV1, 2) catch null;
             } else if (std.mem.orderZ(u8, global.interface, zwlr.OutputPowerManagerV1.interface.name) == .eq) {
                 d.power = registry.bind(global.name, zwlr.OutputPowerManagerV1, 1) catch null;
             } else if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) == .eq) {
@@ -273,39 +275,60 @@ fn setScreens(d: *Idle, mode: zwlr.OutputPowerV1.Mode) void {
 fn startTimers(d: *Idle) void {
     d.startTimer(&d.lock_timer);
     d.startTimer(&d.screens_timer);
+    d.startTimer(&d.locked_timer);
 }
 
 /// Count from now on.
 fn startTimer(d: *Idle, timer: *Timer) void {
     // The old timer would have turned them on at the next input.
-    if (timer.step == .screens_off and timer.done) d.setScreens(.on);
+    d.undo(timer);
     if (timer.obj) |obj| obj.destroy();
     timer.* = .{ .step = timer.step };
     const after = switch (timer.step) {
         .lock => (d.config().lock orelse return).after,
         .screens_off => (d.config().screens_off orelse return).after,
+        .locked_screens_off => blk: {
+            if (!d.locked) return;
+            break :blk (d.config().screens_off orelse return).after_lock orelse return;
+        },
     };
-    timer.obj = d.notifier.?.getIdleNotification(after * std.time.ms_per_s, d.seat.?) catch return;
+    const ms = after * std.time.ms_per_s;
+    timer.obj = switch (timer.step) {
+        .lock, .screens_off => d.notifier.?.getIdleNotification(ms, d.seat.?),
+        // Nobody sees the video behind the lock screen.
+        .locked_screens_off => d.notifier.?.getInputIdleNotification(ms, d.seat.?),
+    } catch return;
     timer.obj.?.setListener(*Idle, handleTimer, d);
 }
 
 fn handleTimer(obj: *ext.IdleNotificationV1, event: ext.IdleNotificationV1.Event, d: *Idle) void {
-    const timer = if (obj == d.lock_timer.obj) &d.lock_timer else &d.screens_timer;
+    const timer = for ([_]*Timer{ &d.lock_timer, &d.screens_timer, &d.locked_timer }) |timer| {
+        if (obj == timer.obj) break timer;
+    } else return;
     switch (event) {
         .idled => {
             // The timer starts again after the last request to stay awake.
-            if (d.inhibited()) return;
+            if (timer.step != .locked_screens_off and d.inhibited()) return;
             timer.done = true;
             switch (timer.step) {
                 .lock => d.lock(),
-                .screens_off => d.setScreens(.off),
+                .screens_off, .locked_screens_off => d.setScreens(.off),
             }
         },
-        .resumed => {
-            if (timer.step == .screens_off and timer.done) d.setScreens(.on);
-            timer.done = false;
-        },
+        .resumed => d.undo(timer),
     }
+}
+
+/// Turn the monitors on if this timer has turned them off.
+fn undo(d: *Idle, timer: *Timer) void {
+    const off = timer.done and switch (timer.step) {
+        .lock => false,
+        // This is no input if a video starts behind the lock screen. The other timer knows.
+        .screens_off => !d.locked_timer.done,
+        .locked_screens_off => true,
+    };
+    timer.done = false;
+    if (off) d.setScreens(.on);
 }
 
 fn inhibited(d: *const Idle) bool {
@@ -368,6 +391,8 @@ fn receiveLock(d: *Idle) void {
     if (!d.isMissing()) d.retry_ms = first_retry_ms;
     // A fingerprint can unlock it without input, which the timers would wait for.
     if (!d.locked and !d.sleep_coming and d.lock_timer.done) d.startTimers();
+    // It goes on while the window manager starts again.
+    if (d.locked != (d.locked_timer.obj != null)) d.startTimer(&d.locked_timer);
     d.allowSleep();
 }
 

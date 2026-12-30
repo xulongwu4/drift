@@ -39,7 +39,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("wp_single_pixel_buffer_manager_v1", 1);
     scanner.generate("wp_alpha_modifier_v1", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 1);
-    scanner.generate("ext_idle_notifier_v1", 1);
+    scanner.generate("ext_idle_notifier_v1", 2);
     scanner.generate("ext_session_lock_manager_v1", 1);
     scanner.generate("ext_foreign_toplevel_list_v1", 1);
     scanner.generate("ext_foreign_toplevel_image_capture_source_manager_v1", 1);

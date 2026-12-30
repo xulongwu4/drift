@@ -158,7 +158,12 @@ pub const Config = struct {
             /// Shell command which starts the lock screen.
             run: []const u8 = "zig-wm lock",
         } = null,
-        screens_off: ?struct { after: u32 } = null,
+        screens_off: ?struct {
+            /// Seconds without input.
+            after: u32,
+            /// The same while the screen is locked. Videos and calls do not hold it back.
+            after_lock: ?u32 = null,
+        } = null,
         /// Shell command which runs when the computer wakes up.
         after_sleep: ?[]const u8 = null,
     };
@@ -303,6 +308,7 @@ fn validate(config: *const Config, message: *std.Io.Writer) !void {
     for ([_]?u32{
         if (idle.lock) |lock| lock.after else null,
         if (idle.screens_off) |screens_off| screens_off.after else null,
+        if (idle.screens_off) |screens_off| screens_off.after_lock else null,
     }) |after| if (after) |seconds| {
         if (seconds < 1 or seconds > std.time.s_per_day) return invalid(message, "after outside 1-86400 for", "idle");
     };

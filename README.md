@@ -121,7 +121,7 @@ They are off by default. Turn on those which you like:
 
     .idle = .{
         .lock = .{ .after = 300 },
-        .screens_off = .{ .after = 330 },
+        .screens_off = .{ .after = 330, .after_lock = 30 },
     },
     .autostart = .{
         "until zig-wm idle; do sleep 1; done",
@@ -129,6 +129,7 @@ They are off by default. Turn on those which you like:
 
 The times are seconds without input. The loop starts it again after an error. `.after_sleep` is a command for
 the time when the computer wakes up. `.lock.run` is the command for the lock screen, `zig-wm lock` if it is not set.
+`.after_lock` turns the monitors off sooner while the screen is locked, also if you locked it yourself.
 
 - The screen is locked before the computer sleeps. Sleep waits until River says that the screen is locked, but
   systemd-logind waits only for 5 seconds unless `InhibitDelayMaxSec` is changed.
@@ -137,7 +138,7 @@ the time when the computer wakes up. `.lock.run` is the command for the lock scr
   deal with that.
 - Videos and calls keep the screen on. Applications ask for it with the Wayland protocol idle-inhibit, with
   `org.freedesktop.ScreenSaver` on D-Bus, or with `systemd-inhibit`. Only one program can answer on D-Bus, so do
-  not run another one like hypridle at the same time.
+  not run another one like hypridle at the same time. `.after_lock` ignores them.
 - `loginctl lock-session` locks the screen.
 
 ### Lock screen
