@@ -7,6 +7,8 @@ const wl = wayland.client.wl;
 const zwlr = wayland.client.zwlr;
 
 const cfg = @import("config.zig");
+const geometry = @import("geometry.zig");
+const Rect = geometry.Rect;
 const wm = &@import("main.zig").wm;
 
 const log = std.log.scoped(.displays);
@@ -16,6 +18,46 @@ const Head = struct {
     name: ?[]const u8 = null,
     enabled: bool = false,
     modes: std.ArrayList(*Mode) = .empty,
+    current: ?*Mode = null,
+    x: i32 = 0,
+    y: i32 = 0,
+    scale: wl.Fixed = .fromInt(1),
+    transform: i32 = 0,
+
+    fn wanted(head: *const Head) ?*const cfg.Config.Output {
+        for (wm.config().outputs) |*output| {
+            if (std.mem.eql(u8, output.name, head.name orelse "")) return output;
+        }
+        return null;
+    }
+
+    /// The part of the desktop which it will show, calculated like in River.
+    fn rect(head: *const Head) Rect {
+        var r: Rect = .{ .x = head.x, .y = head.y };
+        if (head.current) |mode| {
+            r.w = mode.w;
+            r.h = mode.h;
+        }
+        var scale = head.scale;
+        var transform = head.transform;
+        if (head.wanted()) |output| {
+            if (output.mode) |mode| {
+                r.w = mode.w;
+                r.h = mode.h;
+            }
+            if (output.position) |p| {
+                r.x = p[0];
+                r.y = p[1];
+            }
+            if (output.scale) |s| scale = .fromDouble(s);
+            if (output.transform) |t| transform = @backingInt(t);
+        }
+        if (@mod(transform, 2) != 0) std.mem.swap(i32, &r.w, &r.h);
+        const factor = @round(@as(f32, @floatCast(scale.toDouble())) * 120) / 120;
+        r.w = @intFromFloat(@as(f32, @floatFromInt(r.w)) / factor);
+        r.h = @intFromFloat(@as(f32, @floatFromInt(r.h)) / factor);
+        return r;
+    }
 };
 
 const Mode = struct {
@@ -48,18 +90,28 @@ fn send(d: *Displays) !void {
     const outputs = wm.config().outputs;
     d.pending = false;
     if (outputs.len == 0) return;
+    // Outputs which have a position in the configuration come first, the others must not overlap them.
+    var placed: std.ArrayList(Rect) = .empty;
+    defer placed.deinit(wm.gpa);
+    try placed.ensureTotalCapacity(wm.gpa, d.heads.items.len);
+    for (d.heads.items) |head| if (head.wanted()) |output| {
+        if (output.enabled and output.position != null) placed.appendAssumeCapacity(head.rect());
+    };
     const configuration = try d.manager.?.createConfiguration(d.serial.?);
     configuration.setListener(*Displays, handleResult, d);
     for (d.heads.items) |head| {
-        const wanted = for (outputs) |*output| {
-            if (std.mem.eql(u8, output.name, head.name orelse "")) break output;
-        } else null;
+        const wanted = head.wanted();
         if (!(if (wanted) |w| w.enabled else head.enabled)) {
             configuration.disableHead(head.obj);
             continue;
         }
         const config_head = try configuration.enableHead(head.obj);
         defer config_head.destroy();
+        if (wanted == null or wanted.?.position == null) {
+            const place = geometry.besideOthers(head.rect(), placed.items);
+            placed.appendAssumeCapacity(place);
+            config_head.setPosition(place.x, place.y);
+        }
         const output = wanted orelse continue;
         if (output.mode) |mode| {
             if (findMode(head, mode.w, mode.h, mode.hz)) |m| {
@@ -135,6 +187,15 @@ fn handleHead(_: *zwlr.OutputHeadV1, event: zwlr.OutputHeadV1.Event, head: *Head
             args.mode.setListener(*Mode, handleMode, mode);
             head.modes.append(wm.gpa, mode) catch return;
         },
+        .current_mode => |args| head.current = for (head.modes.items) |mode| {
+            if (mode.obj == args.mode) break mode;
+        } else null,
+        .position => |args| {
+            head.x = args.x;
+            head.y = args.y;
+        },
+        .scale => |args| head.scale = args.scale,
+        .transform => |args| head.transform = @intCast(@backingInt(args.transform)),
         .finished => {
             const heads = &wm.displays.heads;
             if (std.mem.indexOfScalar(*Head, heads.items, head)) |i| _ = heads.swapRemove(i);
@@ -160,6 +221,7 @@ fn handleMode(_: *zwlr.OutputModeV1, event: zwlr.OutputModeV1.Event, mode: *Mode
         .refresh => |args| mode.refresh = args.refresh,
         .preferred => {},
         .finished => {
+            if (mode.head.current == mode) mode.head.current = null;
             const modes = &mode.head.modes;
             if (std.mem.indexOfScalar(*Mode, modes.items, mode)) |i| _ = modes.swapRemove(i);
             mode.obj.release();

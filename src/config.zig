@@ -129,7 +129,8 @@ pub const Config = struct {
         name: []const u8,
         enabled: bool = true,
         mode: ?struct { w: i32, h: i32, hz: f64 = 0 } = null,
-        /// Of the top left corner. Not negative, because of a limitation of Xwayland.
+        /// Of the top left corner. Not negative, because of a limitation of Xwayland. An output without a
+        /// position stays where River has put it, or moves to the right of the others if it overlaps one.
         position: ?[2]i32 = null,
         scale: ?f64 = null,
         transform: ?enum(i32) {

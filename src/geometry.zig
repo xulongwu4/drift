@@ -77,6 +77,17 @@ pub fn growSlide(area: Rect, window: Rect, output: Rect) Rect {
     });
 }
 
+/// The place of an output: where it is, or to the right of the others if it overlaps one of them.
+pub fn besideOthers(output: Rect, others: []const Rect) Rect {
+    var rightmost: Rect = .{};
+    var free = true;
+    for (others) |other| {
+        if (output.overlaps(other)) free = false;
+        if (other.right() > rightmost.right()) rightmost = other;
+    }
+    return if (free) output else .{ .x = rightmost.right(), .y = rightmost.y, .w = output.w, .h = output.h };
+}
+
 pub const Direction = enum { left, down, up, right };
 
 pub const Placement = enum {
@@ -374,6 +385,24 @@ test "a window next to an output does not overlap it" {
     try std.testing.expect(!screen.overlaps(.{ .x = -100, .y = 100, .w = 100, .h = 100 }));
     try std.testing.expect(!screen.overlaps(.{ .x = 100, .y = -70, .w = 100, .h = 100 }));
     try std.testing.expect(!screen.overlaps(.{ .x = 1920, .y = 1080, .w = 100, .h = 100 }));
+}
+
+test besideOthers {
+    const others = [_]Rect{ .{ .x = 1080, .w = 2560, .h = 1440 }, .{ .w = 1080, .h = 1920 } };
+    // It stays where it is free, also directly beside another one.
+    const free: Rect = .{ .x = 1080, .y = 1440, .w = 2560, .h = 1440 };
+    try std.testing.expectEqual(free, besideOthers(free, &others));
+    try std.testing.expectEqual(free, besideOthers(free, &.{}));
+    // One pixel is enough to move it.
+    try std.testing.expectEqual(
+        Rect{ .x = 3640, .w = 1280, .h = 720 },
+        besideOthers(.{ .x = 1079, .y = 1919, .w = 1280, .h = 720 }, &others),
+    );
+    // It is at the top of the one on the right.
+    try std.testing.expectEqual(
+        Rect{ .x = 3640, .y = 1440, .w = 1280, .h = 720 },
+        besideOthers(.{ .w = 1280, .h = 720 }, &.{ others[1], free }),
+    );
 }
 
 test "a window slides on all outputs which it is on" {
