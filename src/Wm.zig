@@ -624,7 +624,16 @@ pub fn activate(w: *Wm, window: *Window) void {
     if (window.workspace.output == null) {
         if (w.active_output) |output| w.showWorkspace(window.workspace, output);
     }
-    if (window.visible()) w.focusAndRaise(window);
+    if (!window.visible()) return;
+    if (window.positioned and !w.onScreen(window)) window.fitFloat();
+    w.focusAndRaise(window);
+}
+
+/// Whether a part of the window is visible while it is floating.
+fn onScreen(w: *const Wm, window: *const Window) bool {
+    const rect = window.frame().outer(window.float);
+    for (w.outputs.items) |output| if (output.usable.overlaps(rect)) return true;
+    return false;
 }
 
 fn restoreLast(w: *Wm) void {

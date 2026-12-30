@@ -27,6 +27,10 @@ pub const Rect = struct {
         return x >= r.x and x < r.right() and y >= r.y and y < r.bottom();
     }
 
+    pub fn overlaps(a: Rect, b: Rect) bool {
+        return a.x < b.right() and b.x < a.right() and a.y < b.bottom() and b.y < a.bottom();
+    }
+
     /// Shrink the rectangle to the area if it is too large, then move it inside.
     pub fn fitInto(r: Rect, area: Rect) Rect {
         const w = @min(r.w, area.w);
@@ -364,6 +368,13 @@ pub fn resize(start: Rect, edges: Edges, dx: i32, dy: i32, limits: Limits) Rect 
 
 const expectEqual = std.testing.expectEqual;
 const screen: Rect = .{ .x = 0, .y = 30, .w = 1920, .h = 1050 };
+
+test "a window next to an output does not overlap it" {
+    try std.testing.expect(screen.overlaps(.{ .x = -99, .y = 100, .w = 100, .h = 100 }));
+    try std.testing.expect(!screen.overlaps(.{ .x = -100, .y = 100, .w = 100, .h = 100 }));
+    try std.testing.expect(!screen.overlaps(.{ .x = 100, .y = -70, .w = 100, .h = 100 }));
+    try std.testing.expect(!screen.overlaps(.{ .x = 1920, .y = 1080, .w = 100, .h = 100 }));
+}
 
 test "a window slides on all outputs which it is on" {
     const left: Rect = .{ .w = 1080, .h = 1920 };
