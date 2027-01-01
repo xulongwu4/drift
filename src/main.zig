@@ -158,7 +158,7 @@ fn session(init: std.process.Init, arena: std.mem.Allocator, path: []const u8, c
     const exe = try std.process.executablePathAlloc(init.io, arena);
     // River and drift are found next to this program, display managers often have a short PATH.
     const dir = std.fs.path.dirname(exe).?;
-    try env.put("PATH", try std.fmt.allocPrint(arena, "{s}:{s}", .{ dir, env.get("PATH") orelse "/usr/bin:/bin" }));
+    try env.put("PATH", try withDir(arena, env.get("PATH") orelse "/usr/bin:/bin", dir));
     try env.put("DRIFT", exe);
     try env.put("DRIFT_CONFIG", path);
     try env.put("DRIFT_OPTIONS", if (autostart) "" else "--no-autostart");
@@ -170,6 +170,14 @@ fn session(init: std.process.Init, arena: std.mem.Allocator, path: []const u8, c
     // env looks for River in the new PATH, replace() would use the old one.
     const err = std.process.replace(init.io, .{ .argv = &.{ "/usr/bin/env", "river", "-c", script }, .environ_map = env });
     fail("failed to start river: {t}\n", .{err});
+}
+
+/// PATH with the directory in front. If it is in there already, the order is kept, because programs in
+/// ~/.local/bin would be hidden when drift is in /usr/bin.
+fn withDir(arena: std.mem.Allocator, path: []const u8, dir: []const u8) ![]const u8 {
+    var dirs = std.mem.tokenizeScalar(u8, path, ':');
+    while (dirs.next()) |d| if (std.mem.eql(u8, d, dir)) return path;
+    return std.fmt.allocPrint(arena, "{s}:{s}", .{ dir, path });
 }
 
 /// Send a command to the running window manager and print the replies.
@@ -524,6 +532,15 @@ test "the choice is found in the list of the portal" {
     try std.testing.expectEqualStrings("Window:  (bbb)", findChoice(list, "Window: bbb").?);
     try std.testing.expectEqual(null, findChoice(list, "Window: bb"));
     try std.testing.expectEqual(null, findChoice(list, "Monitor: DP"));
+}
+
+test "the directory of drift is added to PATH only if it is missing" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("/home/me/bin:/usr/bin", try withDir(a, "/home/me/bin:/usr/bin", "/usr/bin"));
+    try std.testing.expectEqualStrings("/opt/drift:/usr/bin:/bin", try withDir(a, "/usr/bin:/bin", "/opt/drift"));
+    try std.testing.expectEqualStrings("/usr:/usr/bin", try withDir(a, "/usr/bin", "/usr"));
 }
 
 test "the built-in configuration is valid" {
