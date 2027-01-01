@@ -39,7 +39,12 @@ It is developed and tested on Solus only, with AMD and NVIDIA graphics.
 
        sudo install -m 644 icons/badge.svg /usr/share/slick-greeter/badges/drift.svg
 
-`river` must be in the same directory as `drift` or in `PATH`.
+`river` and `drift` must be in the `PATH` of the session, and some login screens leave out `~/.local/bin`. If yours
+does, set `PATH` in `.env` of `config.zon`. The value is used as it is, so write the whole list without `~` or `$HOME`:
+
+    .env = .{
+        .{ .name = "PATH", .value = "/home/you/.local/bin:/usr/bin:/bin" },
+    },
 
 ## Use
 
